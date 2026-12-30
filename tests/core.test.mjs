@@ -1129,3 +1129,25 @@ test('hostile functional data is cleaned without losing the valid parts', () => 
   assert.deepEqual(st.history[0].wods.map((x) => [x.key, 'result' in x]), [['k1', false]]);
   assert.equal(c.sanitizeSession({ id: 's', exercises: [], wods: [] }), null, 'a workout needs exercises or WOD parts');
 });
+
+test('mergeState and replaceState clone incoming records so later mutations do not alias incoming', () => {
+  const local = c.defaultState();
+  const incoming = c.defaultState();
+  incoming.routines = [c.sanitizeRoutine({ id: 'inc-r', name: 'Incoming', exercises: [{ id: 'inc-e', name: 'Penkki', sets: 3, reps: '8', weight: '60 kg' }] })];
+  incoming.history = [{ id: 'inc-h', name: 'Incoming', routineId: 'inc-r', startedAt: 1000, endedAt: 2000, setsDone: 3, setsTotal: 3, exercises: [{ id: 'inc-e', name: 'Penkki', reps: '8', weight: '60 kg', sets: [{ done: true }] }] }];
+  incoming.session = c.startSession(incoming.routines[0], 3000);
+  incoming.extraList = [{ id: 'x1', value: 'orig' }];
+  const snapshot = structuredClone(incoming);
+
+  const merged = c.mergeState(local, incoming).state;
+  merged.routines.find((r) => r.id === 'inc-r').name = 'Changed';
+  merged.history.find((h) => h.id === 'inc-h').name = 'Changed';
+  merged.extraList[0].value = 'changed';
+  assert.deepEqual(incoming, snapshot);
+
+  const replaced = c.replaceState(local, incoming).state;
+  replaced.routines[0].name = 'Replaced';
+  replaced.session.name = 'Replaced';
+  replaced.extraList[0].value = 'replaced';
+  assert.deepEqual(incoming, snapshot);
+});

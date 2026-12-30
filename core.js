@@ -348,13 +348,15 @@ export function mergeState(local, incoming) {
     const priorCopy = existing && next.routines.find((candidate) => candidate.name === importedName && sameJson({ ...candidate, id: r.id, name: r.name }, r));
     if (priorCopy) { routineLinks.set(r.id, priorCopy.id); continue; }
     if (next.routines.length >= MAX_ROUTINES) { result.skipped++; continue; }
-    const copy = existing ? { ...r, id: uid(), name: importedName } : r;
+    const copy = existing ? { ...structuredClone(r), id: uid(), name: importedName } : structuredClone(r);
     routineLinks.set(r.id, copy.id);
     next.routines.push(copy); byId.set(copy.id, copy); result.routines++;
   }
   const seen = new Set(next.history.map((h) => h.id));
-  const added = incoming.history.filter((h) => !seen.has(h.id)).map((h) =>
-    routineLinks.has(h.routineId) ? { ...h, routineId: routineLinks.get(h.routineId) } : h);
+  const added = incoming.history.filter((h) => !seen.has(h.id)).map((h) => {
+    const copy = structuredClone(h);
+    return routineLinks.has(h.routineId) ? { ...copy, routineId: routineLinks.get(h.routineId) } : copy;
+  });
   next.history = [...next.history, ...added].sort((a, b) => b.endedAt - a.endedAt).slice(0, MAX_HISTORY);
   if (!next.statistics && incoming.statistics) {
     const keys = new Map();
@@ -374,7 +376,7 @@ export function mergeState(local, incoming) {
   // Any other saved list of records (added by future features) is merged by id; local wins.
   for (const key of Object.keys(incoming).filter((k) => !CORE_KEYS.includes(k) && Array.isArray(incoming[k]))) {
     const have = new Set((next[key] ?? []).map((x) => x?.id));
-    next[key] = [...(next[key] ?? []), ...incoming[key].filter((x) => !have.has(x?.id))];
+    next[key] = [...(next[key] ?? []), ...incoming[key].filter((x) => !have.has(x?.id)).map((x) => structuredClone(x))];
   }
   if (!next.timerDefaults && incoming.timerDefaults) next.timerDefaults = structuredClone(incoming.timerDefaults);
   if (!next.session && incoming.session) {
@@ -390,10 +392,10 @@ export function mergeState(local, incoming) {
 export function replaceState(local, incoming) {
   const next = structuredClone(local);
   if (!incoming.statistics) delete next.statistics;
-  for (const key of Object.keys(incoming).filter((k) => !['v', 'session', 'restEnd'].includes(k))) next[key] = incoming[key];
+  for (const key of Object.keys(incoming).filter((k) => !['v', 'session', 'restEnd'].includes(k))) next[key] = structuredClone(incoming[key]);
   if (!next.routines.length) next.routines = structuredClone(local.routines);
   const result = { routines: next.routines.length, history: next.history.length, skipped: 0, session: false };
-  if (!next.session && incoming.session) { next.session = incoming.session; next.restEnd = null; result.session = true; }
+  if (!next.session && incoming.session) { next.session = structuredClone(incoming.session); next.restEnd = null; result.session = true; }
   return { state: next, result };
 }
 

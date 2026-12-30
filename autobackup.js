@@ -54,8 +54,13 @@ export async function permission(handle, request = false) {
 async function writeFile(dir, name, text) {
   const file = await dir.getFileHandle(name, { create: true });
   const writable = await file.createWritable();
-  await writable.write(text);
-  await writable.close();
+  try {
+    await writable.write(text);
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort?.(); } catch { /* Already closed or aborted. */ }
+    throw error;
+  }
 }
 const readFile = async (dir, name) => (await (await dir.getFileHandle(name)).getFile()).text();
 
@@ -73,5 +78,7 @@ export async function writeBackup(dir, text, dateKey, verify) {
   }
   const names = [];
   for await (const [name, entry] of dir.entries()) if (entry.kind === 'file' && isDailyName(name)) names.push(name);
-  for (const name of staleDailyNames(names)) await dir.removeEntry(name);
+  for (const name of staleDailyNames(names)) {
+    try { await dir.removeEntry(name); } catch (error) { if (error?.name !== 'NotFoundError') throw error; }
+  }
 }

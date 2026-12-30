@@ -669,3 +669,23 @@ test('functional programs revise only their strength part like a gym program and
   assert.deepEqual(wodOnly, before);
   assert.deepEqual(p.lightenRoutine(wodOnly.routines[0]), wodOnly.routines[0]);
 });
+
+test('classifyExercise, recommendedRestSeconds and progressionRange honor tracking category', () => {
+  const mobility = { name: 'Oma venytysliike', reps: '10', weight: '', tracking: { category: 'Liikkuvuus', equipment: 'Kehonpaino', loadType: 'bodyweight' } };
+  assert.equal(p.classifyExercise(mobility).kind, 'mobility');
+  assert.equal(p.recommendedRestSeconds(mobility), 45);
+
+  const biceps = { name: 'Oma hauisliike', reps: '10', weight: '10 kg', tracking: { category: 'Hauis', equipment: 'Käsipainot', loadType: 'per-hand' } };
+  assert.equal(p.classifyExercise(biceps).kind, 'isolation');
+  assert.equal(p.recommendedRestSeconds(biceps), 90);
+  const bicepsRange = p.progressionRange(biceps);
+  assert.deepEqual([bicepsRange.minReps, bicepsRange.maxReps], [10, 20]);
+
+  const legs = { name: 'Oma jalkaliike', reps: '10', weight: '80 kg', tracking: { category: 'Etureidet', equipment: 'Levytanko', loadType: 'external' } };
+  assert.equal(p.classifyExercise(legs).kind, 'lowerCompound');
+  assert.equal(p.recommendedRestSeconds(legs), 150);
+
+  const plain = { name: 'Oma tuntematon liike', reps: '10', weight: '40 kg' };
+  assert.equal(p.classifyExercise(plain).kind, 'upperCompound');
+  assert.equal(p.recommendedRestSeconds(plain), 120);
+});

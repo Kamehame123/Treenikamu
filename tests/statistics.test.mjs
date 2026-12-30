@@ -615,3 +615,17 @@ test('statistics explain how functional sessions are counted only when there are
   const gym = statisticsView({ ...core.defaultState(), history: [workout()] }, { now: NOW, range: 'all', routineId: '', exerciseKey: '' });
   assert.doesNotMatch(gym, /toiminnallista|WOD/);
 });
+
+test('numeric zero actualWeight never falls back to planned load in records or statistics', () => {
+  const h = recordWorkout('zero-load', NOW);
+  const e = h.exercises[0];
+  e.weight = '50 kg';
+  e.tracking.loadType = 'external';
+  e.sets[0] = { done: true, actualReps: '5', actualWeight: 0, kind: 'working', setRir: '2' };
+  const records = stats.buildRecords([h], NOW);
+  assert.equal(records.length, 0);
+  const data = dataFor([h]);
+  assert.equal(data.totals.volume, 0);
+  assert.equal(data.totals.volumeSets, 1);
+  assert.equal(data.exercises[0].bestLoad, 0);
+});

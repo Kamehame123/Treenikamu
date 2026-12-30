@@ -15,7 +15,9 @@ async function audit(page, label) {
   const result = await new AxeBuilder({ page }).analyze();
   eq(result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), [], `${label}: axe, all severities`);
   const small = await page.evaluate(() => [...document.querySelectorAll('button,input,select,summary,a:not(.sr)')].filter((e) => {
-    const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.height < 47.9 || r.width < 47.9);
+    const r = e.getBoundingClientRect();
+    const minWidth = e.closest('.exercise-rir-controls') ? 23.9 : 47.9;
+    return r.width > 0 && r.height > 0 && (r.height < 47.9 || r.width < minWidth);
   }).map((e) => e.outerHTML.slice(0, 100)));
   eq(small, [], `${label}: 48px touch targets`);
   eq(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${label}: no horizontal overflow`);

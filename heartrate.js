@@ -104,7 +104,7 @@ export function createMonitor({ bluetooth = globalThis.navigator?.bluetooth, onC
       catch { if (token === attempt && wanted) scheduleRetry(); }
     }, delay);
   }
-  async function attach(next, token) {
+  async function attach(next, token, { silent = false } = {}) {
     if (device && device !== next) device.removeEventListener?.('gattserverdisconnected', onDisconnected);
     device = next;
     device.addEventListener('gattserverdisconnected', onDisconnected);
@@ -114,7 +114,7 @@ export function createMonitor({ bluetooth = globalThis.navigator?.bluetooth, onC
       if (token !== attempt || !wanted) return;
       wanted = false;
       try { device.gatt?.disconnect(); } catch { /* Not connected. */ }
-      set({ status: 'error', error: connectErrorText(error) });
+      set(silent ? { status: 'idle', error: '' } : { status: 'error', error: connectErrorText(error) });
     }
   }
 
@@ -148,8 +148,7 @@ export function createMonitor({ bluetooth = globalThis.navigator?.bluetooth, onC
       const known = devices?.find((d) => d.id === id);
       if (!known || wanted) return;
       wanted = true;
-      await attach(known, ++attempt);
-      if (info.status === 'error') set({ status: 'idle', error: '' });
+      await attach(known, ++attempt, { silent: true });
     },
     async disconnect() {
       wanted = false; attempt++; clearTimeout(retryTimer);

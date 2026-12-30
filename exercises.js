@@ -401,10 +401,16 @@ export const EXERCISES = Object.freeze(groups.flatMap(([category, equipment, row
     reps: reps || defaultExerciseReps(category, name, aliases) });
 })));
 
+const SEARCH_TEXT = new Map(EXERCISES.map((e) => [e, normalizeSearch(`${e.name} ${e.aliases} ${e.category} ${e.equipment}`)]));
+const FI_COLLATOR = new Intl.Collator('fi-FI');
+
 export function findExercises(query = '', { category = '', equipment = '', customOnly = false, custom = [] } = {}) {
   const terms = normalizeSearch(query).slice(0, 160).split(' ').filter(Boolean);
   const entries = [...(customOnly ? [] : EXERCISES), ...custom.map((e) => ({ ...e, custom: true }))];
-  return entries.filter((e) => (!category || e.category === category) && (!equipment || e.equipment === equipment)
-    && terms.every((term) => normalizeSearch(`${e.name} ${e.aliases || ''} ${e.category} ${e.equipment}`).includes(term)))
-    .sort((a, b) => a.name.localeCompare(b.name, 'fi-FI'));
+  return entries.filter((e) => {
+    if ((category && e.category !== category) || (equipment && e.equipment !== equipment)) return false;
+    if (!terms.length) return true;
+    const haystack = SEARCH_TEXT.get(e) ?? normalizeSearch(`${e.name} ${e.aliases || ''} ${e.category} ${e.equipment}`);
+    return terms.every((term) => haystack.includes(term));
+  }).sort((a, b) => FI_COLLATOR.compare(a.name, b.name));
 }

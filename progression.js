@@ -15,8 +15,8 @@ const bounded = (value, min, max, fallback) => {
 export function classifyExercise(exercise) {
   const name = normalizeSearch(exercise?.name);
   const entry = CATALOGUE.get(name);
-  const category = exercise?.category || entry?.category || '';
-  const equipment = exercise?.equipment || entry?.equipment || '';
+  const category = exercise?.category || exercise?.tracking?.category || entry?.category || '';
+  const equipment = exercise?.equipment || exercise?.tracking?.equipment || entry?.equipment || '';
   const mobility = category === 'Liikkuvuus' || /venytys|stretch|liikkuvuus|mobility|kissa lehma|cat cow|90 90|open book|syvakyykyn pito|deep squat hold/.test(name);
   const endurance = category === 'Kestävyys' || /juoksu|kavely|pyora|uinti|hiihto|soutulaite|crosstrainer|porraskone|hyppynaru|varjonyrkkeily|burpee|yleisliike/.test(name);
   const core = category === 'Keskivartalo' || /lankku|plank|rutistus|crunch|dead bug|lintukoira|bird dog|vatsapyora|ab wheel|pallof|wood chop|vartalon kierto|jalkojen nosto|leg raise|polvien nosto|knee raise|sivutaivutus|side bend|ontto pito|hollow|v istunta|vuorikiipeilija/.test(name);
@@ -212,11 +212,10 @@ function resolveLoadStep(exercise, weight, config, referenceReps, surplusReps) {
   for (const step of candidates) {
     if (step / weight > 0.1 + 1e-9) continue;
     const newWeight = round(weight + step);
-    const newTargets = referenceReps.map((rep) =>
-      Math.min(Math.max(config.minReps, config.maxReps - 1), rep - Math.max(1, Math.ceil((30 + rep) * step / newWeight))));
     const rawTargets = referenceReps.map((rep) => rep - Math.max(1, Math.ceil((30 + rep) * step / newWeight)));
     if (rawTargets.every((reps) => reps >= config.minReps)) {
-      return { step, newWeight, newTargets };
+      const cap = Math.max(config.minReps, config.maxReps - 1);
+      return { step, newWeight, newTargets: rawTargets.map((reps) => Math.min(cap, reps)) };
     }
   }
   return null;

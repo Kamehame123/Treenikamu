@@ -1,4 +1,7 @@
 [
+  { "version": 97, "date": "2026-12-30", "changes": [
+    "Parannettu sovelluksen luotettavuutta, suorituskykyä ja saavutettavuutta: omien liikkeiden lihasryhmät huomioidaan nyt automaattisessa lepoajassa ja kehityksessä, ajastimen Ohita-painike ilmoittaa uuden vaiheen oikein, sykemittarin taustayhdistys ei anna turhaa virheilmoitusta, ja liikehaku sekä asetusten tallennus toimivat sujuvammin. Tallennetut treenit ja historia säilyvät."
+  ] },
   { "version": 96, "date": "2026-10-25", "changes": [
     "Liikekirjastossa jokaisen liikkeen vieressä näkyy nyt sen lihasryhmän symboli yleisen painosymbolin sijaan. Kestävyys- ja liikkuvuusliikkeillä on edelleen yleinen symboli. Tallennetut treenit ja historia säilyvät."
   ] },

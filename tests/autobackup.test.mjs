@@ -69,3 +69,33 @@ test('old copies are pruned only after a verified write and foreign files stay',
   assert.equal(daily[0], dailyName('2026-10-04'));
   assert.equal(dir.files.get('notes.txt'), 'keep');
 });
+
+test('failed writes abort the writable stream and concurrent pruning NotFoundError is ignored', async () => {
+  let aborted = false;
+  const failingWriteDir = {
+    async getFileHandle() {
+      return {
+        async createWritable() {
+          return {
+            async write() { throw new Error('disk full'); },
+            async close() {},
+            async abort() { aborted = true; },
+          };
+        },
+      };
+    },
+  };
+  await assert.rejects(writeBackup(failingWriteDir, 'data', '2026-10-22', ok), /disk full/);
+  assert.equal(aborted, true);
+
+  const initial = {};
+  for (let i = 1; i <= 16; i++) initial[dailyName(`2026-10-${String(i).padStart(2, '0')}`)] = 'old';
+  const dir = memoryDir(initial);
+  const realRemove = dir.removeEntry.bind(dir);
+  let first = true;
+  dir.removeEntry = async (name) => {
+    if (first) { first = false; throw Object.assign(new Error('already gone'), { name: 'NotFoundError' }); }
+    return realRemove(name);
+  };
+  await writeBackup(dir, 'new', '2026-10-17', ok);
+});

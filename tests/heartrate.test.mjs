@@ -158,7 +158,9 @@ test('a previously permitted device is restored silently, and only the remembere
   assert.equal(other.connects, 0);
   await restored.disconnect();
   device.gatt.connect = async () => { throw new Error('off'); };
-  const absent = make('dev-1');
+  const changes = [];
+  const absent = createMonitor({ bluetooth: { requestDevice: async () => device, getDevices: async () => [other, device] }, remember: (id) => { stored = id; }, recall: () => 'dev-1', onChange: (i) => changes.push(i.status) });
   await absent.restore();
   assert.equal(absent.info.status, 'idle', 'a strap that is switched off is not reported as an error');
+  assert.equal(changes.includes('error'), false, 'silent restore never emits an error state');
 });

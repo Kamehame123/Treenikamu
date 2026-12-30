@@ -21,8 +21,12 @@ const integer = (v, min, max) => {
 const sum = (items, fn) => items.reduce((total, item) => total + fn(item), 0);
 export const median = (values) => {
   if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+  const sorted = values.toSorted((a, b) => a - b), mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+const setWeight = (e, set) => {
+  const actual = String(set?.actualWeight ?? '').trim();
+  return parseWeight(actual !== '' ? actual : e?.weight);
 };
 export const localDateKey = (value) => {
   const d = new Date(value);
@@ -127,7 +131,7 @@ export function buildRecords(history, now = Date.now()) {
       if (!key) continue;
       for (const set of e.sets ?? []) {
         if (!set.done) continue;
-        const weight = parseWeight(set.actualWeight || e.weight);
+        const weight = setWeight(e, set);
         if (weight === null || weight <= 0) continue;
         const current = records.get(key);
         if (!current || weight > current.weight || (weight === current.weight && h.endedAt > current.at)) {
@@ -195,7 +199,7 @@ export function buildStatistics(history, options = {}) {
         else if (seconds === null) row.missingReps++;
         if (seconds !== null) { row.seconds += seconds; row.timedSets++; }
         const external = ['external', 'per-hand'].includes(tracking?.loadType);
-        const load = external ? parseWeight(set.actualWeight || e.weight) : null;
+        const load = external ? setWeight(e, set) : null;
         if (reps !== null && load !== null) {
           row.volume += load * reps; row.volumeSets++;
           row.maxLoad = Math.max(row.maxLoad ?? 0, load);
@@ -288,7 +292,7 @@ export function buildStatistics(history, options = {}) {
 
 export function indexCandidate(group, now) {
   const observations = group.observations.filter((p) => p.at <= now);
-  const efforts = [...new Set([...observations].reverse().map((p) => p.rir))];
+  const efforts = [...new Set(observations.toReversed().map((p) => p.rir))];
   for (const rir of efforts) {
     const samples = observations.filter((p) => p.rir === rir).slice(-INDEX_SAMPLES);
     if (samples.length === INDEX_SAMPLES && samples.at(-1).at >= shiftDays(now, -INDEX_FRESH_DAYS)) {

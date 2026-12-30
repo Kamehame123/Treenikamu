@@ -20,7 +20,6 @@ const $live = document.getElementById('live');
 const DRAFT_KEY = 'gym-tracker-draft-v1';
 const BACKUP_KEY = 'gym-tracker-last-backup';
 const BACKUP_REMIND_DAYS = 7;
-const clone = (x) => JSON.parse(JSON.stringify(x));
 const blankEx = () => ({ id: core.uid(), name: '', sets: 3, reps: '10', weight: '', setReps: null });
 const paths = {
   arrow: 'M5 12h14m-6-6 6 6-6 6', back: 'm14 6-6 6 6 6',
@@ -152,7 +151,10 @@ let historyEditing = null;
 let historyMessage = '';
 let lastDeleted = null;
 let savedId = null;
+let savedCardTimer = 0;
 const SAVED_CARD_MS = 30000;
+function clearSavedCard() { clearTimeout(savedCardTimer); savedCardTimer = 0; savedId = null; }
+function removeSavedCardElement() { if (view === 'home' && !routineDrag) document.querySelector('.saved-card')?.remove(); }
 // The home program being dragged by its grip, or null.
 let routineDrag = null;
 let shareMessage = '';
@@ -290,7 +292,7 @@ async function mutate(change, { critical = false, sessionId = null, patch = null
     if (sessionId && state.session?.id !== sessionId) {
       announce('Harjoitus muuttui toisessa välilehdessä. Näkymä on päivitetty.'); render(); return false;
     }
-    const next = clone(state);
+    const next = structuredClone(state);
     if (change(next) === false) return false;
     const result = core.saveStateResult(storage, next);
     const saved = result.ok;
@@ -371,7 +373,7 @@ function paintAutoBackup() {
   if (!box) return;
   const focus = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   box.innerHTML = autoBackupHtml();
-  if (focus) (box.querySelector(`[data-key="${focus}"]`) ?? box.querySelector('input'))?.focus({ preventScroll: true });
+  if (focus) (box.querySelector(`[data-key="${CSS.escape(focus)}"]`) ?? box.querySelector('input'))?.focus({ preventScroll: true });
 }
 function autoBackupError(error) {
   if (error?.name === 'NotFoundError') return 'Kansiota ei löydy. Valitse kansio uudelleen.';
@@ -1157,10 +1159,8 @@ function workoutView() {
     const cheerAt = cheer && cheer.sessionId === s.id && cheer.exerciseId === e.id && p.done < p.total ? cheer.after : null;
     const cheerHtml = cheerAt === null ? '' : `<p class="cheer">${esc(cheer.text)}</p>`;
     const sets = (cheerAt === -1 ? cheerHtml : '') + e.sets.map((set, si) => setEntry(e, ei, si, nextSi) + (cheerAt === si ? cheerHtml : '')).join('');
-    const individual = e.sets.some((set) => set.reps);
-    const targets = individual ? e.sets.map((set) => core.targetLabel(set.reps ?? e.reps)).join(' / ') : core.targetLabel(e.reps);
-    const restLabel = core.formatDuration(core.restFor(state.settings, e, nextSi >= 0 ? nextSi : 0) * 1000);
-    return `<li class="card ex ${done ? 'complete' : ''} ${ei === cur ? 'current' : ''}" id="exercise-${ei}"><div class="exercise-heading"><span class="exercise-index">${String(ei + 1).padStart(2, '0')}</span><div class="grow"><h2>${esc(e.name)}</h2>${lastTime(e) ? `<p class="last-time muted small-copy">${esc(lastTime(e))}</p>` : ''}</div>${done ? '<span class="badge done-badge">Tehty</span>' : ei === cur ? '' : `<span class="badge">${completed}/${e.sets.length}</span>`}</div><div class="sets">${sets}</div>${exerciseRir(e, ei)}${loadPrompt(e, ei)}${exerciseActions(e, s.exercises.length + (s.wods?.length ?? 0))}${state.settings.advancedLogging ? exerciseLog(e, ei) : ''}</li>`;
+    const prev = lastTime(e);
+    return `<li class="card ex ${done ? 'complete' : ''} ${ei === cur ? 'current' : ''}" id="exercise-${ei}"><div class="exercise-heading"><span class="exercise-index">${String(ei + 1).padStart(2, '0')}</span><div class="grow"><h2>${esc(e.name)}</h2>${prev ? `<p class="last-time muted small-copy">${esc(prev)}</p>` : ''}</div>${done ? '<span class="badge done-badge">Tehty</span>' : ei === cur ? '' : `<span class="badge">${completed}/${e.sets.length}</span>`}</div><div class="sets">${sets}</div>${exerciseRir(e, ei)}${loadPrompt(e, ei)}${exerciseActions(e, s.exercises.length + (s.wods?.length ?? 0))}${state.settings.advancedLogging ? exerciseLog(e, ei) : ''}</li>`;
   }).join('');
   const error = logError ? `<p class="banner" id="log-error" role="alert">${esc(logError)}</p>` : '';
   const add = `<button class="btn secondary add-ex-btn" data-action="addsessionex" data-key="addsessionex" ${s.exercises.length >= core.SESSION_EXERCISE_LIMIT ? 'disabled' : ''}>${icon('plus')} Lisää liike tähän treeniin</button>`;
@@ -1376,7 +1376,7 @@ function render() {
   if (routineDrag) stopRoutineDrag(false);
   const previous = document.activeElement;
   const key = previous?.dataset?.key;
-  const selection = previous?.tagName === 'INPUT' && previous.type === 'text' ? [previous.selectionStart, previous.selectionEnd] : null;
+  const selection = previous && (previous.tagName === 'TEXTAREA' || (previous.tagName === 'INPUT' && ['text', 'search'].includes(previous.type))) ? [previous.selectionStart, previous.selectionEnd] : null;
   const scroll = window.scrollY;
   // Keep the tapped workout control where it was, so content added or removed above it cannot move the screen.
   // Safari does not focus tapped buttons, so the action's own control is the fallback anchor.
@@ -1392,7 +1392,7 @@ function render() {
   const target = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`);
   if (!changed && target) {
     target.focus({ preventScroll: true });
-    if (selection) target.setSelectionRange(...selection);
+    if (selection) try { target.setSelectionRange(...selection); } catch { /* Input type does not support selection. */ }
   } else if (changed && renderedView) document.querySelector('h1')?.focus({ preventScroll: true });
   window.scrollTo(0, changed ? 0 : scroll);
   const anchor = !changed && anchorTop !== undefined && document.querySelector(`[data-key="${CSS.escape(anchorKey)}"]`);
@@ -1466,11 +1466,14 @@ let resultError = '';
 let wodCheer = null;
 const REST_NOTICE_MS = 5000;
 function tick() {
-  paintHr();
+  if (hr.info.status === 'connected') paintHr();
   paintTimer();
   paintClock();
   const elapsed = document.getElementById('elapsed');
-  if (elapsed && state.session) elapsed.textContent = core.formatDuration(Date.now() - state.session.startedAt);
+  if (elapsed && state.session) {
+    const text = core.formatDuration(Date.now() - state.session.startedAt);
+    if (elapsed.textContent !== text) elapsed.textContent = text;
+  }
   const rest = document.getElementById('rest');
   if (!rest) return;
   if (!state.restEnd) { rest.hidden = true; rest.dataset.state = ''; return; }
@@ -1483,8 +1486,11 @@ function tick() {
     rest.dataset.state = mode;
     rest.innerHTML = mode === 'run' ? `<div class="rest-info">${icon('clock')}<div><span class="eyebrow">PALAUDU RAUHASSA</span><strong id="rleft"></strong></div></div><div class="rest-actions"><button class="btn" data-action="plus" data-key="plus">+30 s</button><button class="btn primary" data-action="skiprest" data-key="skip">Ohita</button></div>` : `<div class="rest-info">${icon('check')}<div><span class="eyebrow">JATKA KUN OLET VALMIS</span><strong>Lepoaika päättyi</strong></div></div><button class="btn primary" data-action="skiprest" data-key="dismiss">Sulje</button>`;
   }
-  if (left > 0) document.getElementById('rleft').textContent = core.formatDuration(left + 999);
-  else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
+  if (left > 0) {
+    const rleft = document.getElementById('rleft');
+    const text = core.formatDuration(left + 999);
+    if (rleft && rleft.textContent !== text) rleft.textContent = text;
+  } else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
 }
 setInterval(tick, 500);
 
@@ -1512,7 +1518,7 @@ const draftSnapshot = (d) => JSON.stringify(d.type === 'functional'
   ? { name: d.name, exercises: d.exercises, warmup: d.warmup, wods: d.wods, cooldown: d.cooldown }
   : { name: d.name, exercises: d.exercises });
 function openDraft(r, isNew) {
-  draft = { ...clone(r), isNew, base: isNew ? null : JSON.stringify(r) };
+  draft = { ...structuredClone(r), isNew, base: isNew ? null : JSON.stringify(r) };
   if (draft.type === 'functional') normalizeFunctionalDraft(draft);
   draft.initial = draftSnapshot(draft);
   openScaled.clear();
@@ -1621,7 +1627,7 @@ function commitStepInput(input, cancel = false) {
   }, { ...options, patch: () => patchLoggedSet(ei, si) }));
 }
 document.addEventListener('keydown', (e) => {
-  if (!e.target.dataset?.stepInput) return;
+  if (!e.target.dataset?.stepInput || e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter') { e.preventDefault(); commitStepInput(e.target); }
   else if (e.key === 'Escape') { e.preventDefault(); commitStepInput(e.target, true); }
 });
@@ -1766,7 +1772,6 @@ const actions = {
     const phase = phaseAt(timer, runElapsed(timerRun, Date.now()));
     if (phase.done) return;
     timerRun.startedAt -= phase.remainingMs; rememberTimerRun(); render();
-    announce('Siirryttiin seuraavaan intervalliin.');
   },
   async timerstop() {
     if (timerRun && !timerRun.done && !await askConfirm('Lopetetaanko ajastin?', 'Lopeta')) return;
@@ -1808,14 +1813,17 @@ const actions = {
     else await registerUpdates();
   },
   autorange(t) {
-    const exercise = draft.exercises[+t.dataset.i];
+    const exercise = draft?.exercises?.[+t.dataset.i];
+    if (!exercise) return;
     const config = progressionConfig(exercise);
     exercise.progression = { weightStep: config.weightStep, autoLoad: config.autoLoad };
     const range = progressionConfig(exercise);
     rememberDraft();
     render();
     const button = document.querySelector(`[data-key="autorange-${CSS.escape(exercise.id)}"]`);
-    button.closest('.progression-editor').open = true;
+    if (!button) return;
+    const editor = button.closest('.progression-editor');
+    if (editor) editor.open = true;
     button.focus({ preventScroll: true });
     const message = `Toistoalue valittu automaattisesti: ${range.minReps}–${range.maxReps} toistoa. Paina "Tallenna harjoitus" tallentaaksesi muutoksen.`;
     const note = document.createElement('p');
@@ -1837,11 +1845,13 @@ const actions = {
     }
     await mutate((next) => {
       if (next.session && !confirmed) { announce(CHANGED_ELSEWHERE); render(); return false; }
-      const session = core.startSession(byId(t.dataset.id, next), Date.now(), { mode, history: next.history });
+      const routine = byId(t.dataset.id, next);
+      if (!routine) { announce(CHANGED_ELSEWHERE); render(); return false; }
+      const session = core.startSession(routine, Date.now(), { mode, history: next.history });
       if (!session) { announce('Lisää ensin vähintään yksi liike.'); return false; }
       next.session = session; next.restEnd = null;
+      view = 'workout'; clearSavedCard(); resultDraft = null; resultError = ''; wodCheer = null; clockWodId = null; wodCue = null;
     });
-    if (state.session) { view = 'workout'; savedId = null; resultDraft = null; resultError = ''; wodCheer = null; clockWodId = null; wodCue = null; render(); }
   },
   resume() {
     const running = runningClock();
@@ -1884,11 +1894,13 @@ const actions = {
     document.querySelector(`[data-key^="hwod-${wi}-"]`)?.focus({ preventScroll: true });
   },
   fixsaved() {
-    historyEditing = savedId; savedId = null; historyMessage = ''; view = 'history';
+    const id = savedId;
+    clearSavedCard();
+    historyEditing = id; historyMessage = ''; view = 'history';
     render(); document.querySelector(`[data-hist="${CSS.escape(historyEditing)}"]`)?.scrollIntoView({ block: 'center' });
     document.querySelector(`[data-key="hedit-${CSS.escape(historyEditing)}"]`)?.focus({ preventScroll: true });
   },
-  closesaved() { savedId = null; render(); },
+  closesaved() { clearSavedCard(); render(); },
   async delhistory(t) {
     readLatest();
     const h = state.history.find((x) => x.id === t.dataset.id);
@@ -1903,7 +1915,7 @@ const actions = {
     if (!ok || !removed) { render(); return; }
     lastDeleted = { entry: removed.entry, index: removed.index };
     if (historyEditing === h.id) historyEditing = null;
-    if (savedId === h.id) savedId = null;
+    if (savedId === h.id) clearSavedCard();
     historyMessage = ''; render(); announce(`Harjoitus "${h.name}" poistettu. Voit perua poiston.`);
     document.querySelector('[data-key="undodelete"]')?.focus({ preventScroll: true });
   },
@@ -2039,8 +2051,8 @@ const actions = {
       resetHr();
       resultDraft = null; resultError = ''; wodCheer = null; clockWodId = null; wodCue = null;
       if (revisionResult) { revisionMessages.set(routineId, revisionResult.message); openRoutines.add(routineId); }
-      view = 'home'; savedId = newId; historyEditing = null; historyMessage = ''; render();
-      if (newId) setTimeout(() => { if (savedId === newId) { savedId = null; render(); } }, SAVED_CARD_MS);
+      view = 'home'; clearSavedCard(); savedId = newId; historyEditing = null; historyMessage = ''; render();
+      if (newId) savedCardTimer = setTimeout(() => { if (savedId === newId) { clearSavedCard(); removeSavedCardElement(); } }, SAVED_CARD_MS);
       announce(newId ? `Harjoitus tallennettu. Hienoa työtä! ${revisionResult?.message ?? ''}` : 'Harjoitus lopetettu. Mitään ei tallennettu historiaan.');
     }
   },
@@ -2209,7 +2221,7 @@ const actions = {
   },
   moreex() { picker.limit += 40; updateLibraryResults(); document.querySelectorAll('.exercise-choice')[picker.limit - 40]?.focus(); },
   newcustom() {
-    customOpen = true; customEntry().name = picker.query.slice(0, 60); rememberDraft(); render();
+    customOpen = true; customEntry().name = picker.query.slice(0, 60); if (draft) rememberDraft(); render();
     document.querySelector('[data-custom="name"]')?.focus();
   },
   async createcustom() {
@@ -2422,7 +2434,7 @@ const actions = {
   clocklog() {
     const s = state.session, wi = clockIndex(), w = s?.wods?.[wi];
     if (!w) { render(); return; }
-    const measured = clone(w);
+    const measured = structuredClone(w);
     settleClock(measured, Date.now());
     resultDraft = { sessionId: s.id, wodId: w.id, fields: resultFields(measured) };
     resultError = ''; wodCheer = null;
@@ -2430,7 +2442,10 @@ const actions = {
     showCurrentExercise({ wod: wi, focus: true, instant: true });
   },
   async export() {
-    const text = locked() ? storage.getItem(core.STORAGE_KEY) : JSON.stringify(core.buildBackup(state), null, 2);
+    let text;
+    if (locked()) {
+      try { text = storage?.getItem(core.STORAGE_KEY) ?? durableRaw ?? ''; } catch { text = durableRaw ?? ''; }
+    } else text = JSON.stringify(core.buildBackup(state), null, 2);
     const delivered = await shareBackup(text) ?? downloadBackup(text);
     if (!delivered) { announce('Varmuuskopiota ei jaettu.'); return; }
     if (!unreadable) try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch { /* Reminder date is optional. */ }
@@ -2472,32 +2487,34 @@ const actions = {
 
 const $file = document.getElementById('import-file');
 function importDone(message) { importMessage = message; render(); announce(message); }
-$file.addEventListener('change', async () => {
+$file.addEventListener('change', () => {
   const file = $file.files[0], mode = importMode;
   $file.value = '';
   if (!file) return;
-  if (file.size > core.MAX_BACKUP_BYTES) return importDone('Varmuuskopio on liian suuri (enintään 50 Mt). Mitään ei muutettu.');
-  let text;
-  try { text = await file.text(); } catch { return importDone('Tiedostoa ei voitu lukea. Mitään ei muutettu.'); }
-  const parsed = core.parseBackup(text);
-  if (!parsed.ok) return importDone(`${parsed.error} Mitään ei muutettu.`);
-  const { routines, history } = parsed.state;
-  const counts = `${routines.length} ohjelmaa, ${history.length} harjoitusmerkintää ja ${parsed.state.customExercises.length} omaa liikettä`;
-  const when = parsed.meta.exportedAt ? ` (${new Date(parsed.meta.exportedAt).toLocaleDateString('fi-FI')})` : '';
-  const question = mode === 'replace'
-    ? `Korvataanko ohjelmat, historia, omat liikkeet ja asetukset varmuuskopiolla${when}: ${counts}? Vie nykyiset tiedot ensin varmuuskopioksi, jos haluat säilyttää ne.`
-    : `Yhdistetäänkö varmuuskopio${when} nykyisiin tietoihin: ${counts}?`;
-  if (!await askConfirm(question, mode === 'replace' ? 'Korvaa' : 'Yhdistä')) return importDone('Tuonti peruttu. Mitään ei muutettu.');
-  let result = null;
-  const ok = await mutate((next) => {
-    const merged = mode === 'replace' ? core.replaceState(next, parsed.state) : core.mergeState(next, parsed.state);
-    Object.assign(next, merged.state); result = merged.result;
-  }, { critical: true });
-  if (!ok || !result) return importDone('Varmuuskopiota ei voitu tallentaa. Mitään ei muutettu.');
-  const extra = result.skipped ? ` ${result.skipped} ohjelmaa ohitettiin, koska 100 ohjelman raja täyttyi.` : '';
-  importDone(mode === 'replace'
-    ? `Palautettu ${result.routines} ohjelmaa ja ${result.history} harjoitusmerkintää. Omat liikkeet palautettu.${result.session ? ' Myös keskeneräinen harjoitus palautettiin.' : ''}`
-    : `Lisätty ${result.routines} ohjelmaa ja ${result.history} harjoitusmerkintää. Omat liikkeet yhdistetty.${result.session ? ' Myös keskeneräinen harjoitus palautettiin.' : ''}${extra}`);
+  enqueueAction(async () => {
+    if (file.size > core.MAX_BACKUP_BYTES) return importDone('Varmuuskopio on liian suuri (enintään 50 Mt). Mitään ei muutettu.');
+    let text;
+    try { text = await file.text(); } catch { return importDone('Tiedostoa ei voitu lukea. Mitään ei muutettu.'); }
+    const parsed = core.parseBackup(text);
+    if (!parsed.ok) return importDone(`${parsed.error} Mitään ei muutettu.`);
+    const { routines, history } = parsed.state;
+    const counts = `${routines.length} ohjelmaa, ${history.length} harjoitusmerkintää ja ${parsed.state.customExercises.length} omaa liikettä`;
+    const when = parsed.meta.exportedAt ? ` (${new Date(parsed.meta.exportedAt).toLocaleDateString('fi-FI')})` : '';
+    const question = mode === 'replace'
+      ? `Korvataanko ohjelmat, historia, omat liikkeet ja asetukset varmuuskopiolla${when}: ${counts}? Vie nykyiset tiedot ensin varmuuskopioksi, jos haluat säilyttää ne.`
+      : `Yhdistetäänkö varmuuskopio${when} nykyisiin tietoihin: ${counts}?`;
+    if (!await askConfirm(question, mode === 'replace' ? 'Korvaa' : 'Yhdistä')) return importDone('Tuonti peruttu. Mitään ei muutettu.');
+    let result = null;
+    const ok = await mutate((next) => {
+      const merged = mode === 'replace' ? core.replaceState(next, parsed.state) : core.mergeState(next, parsed.state);
+      Object.assign(next, merged.state); result = merged.result;
+    }, { critical: true });
+    if (!ok || !result) return importDone('Varmuuskopiota ei voitu tallentaa. Mitään ei muutettu.');
+    const extra = result.skipped ? ` ${result.skipped} ohjelmaa ohitettiin, koska 100 ohjelman raja täyttyi.` : '';
+    importDone(mode === 'replace'
+      ? `Palautettu ${result.routines} ohjelmaa ja ${result.history} harjoitusmerkintää. Omat liikkeet palautettu.${result.session ? ' Myös keskeneräinen harjoitus palautettiin.' : ''}`
+      : `Lisätty ${result.routines} ohjelmaa ja ${result.history} harjoitusmerkintää. Omat liikkeet yhdistetty.${result.session ? ' Myös keskeneräinen harjoitus palautettiin.' : ''}${extra}`);
+  });
 });
 
 function enqueueAction(work) {
@@ -2524,22 +2541,27 @@ document.addEventListener('click', (e) => {
 });
 // Holding a +/- stepper button repeats it until release. The first press still acts once on click, as before.
 const HOLD_DELAY_MS = 500;
-let holdTimer = null, holdRepeating = false, holdSuppressClick = false;
+let holdTimer = null, holdSuppressTimer = null, holdRepeating = false, holdSuppressClick = false;
 function stopHold() {
   clearTimeout(holdTimer); holdTimer = null;
-  if (holdRepeating) { holdRepeating = false; holdSuppressClick = true; setTimeout(() => { holdSuppressClick = false; }, 100); }
+  if (holdRepeating) {
+    holdRepeating = false; holdSuppressClick = true;
+    clearTimeout(holdSuppressTimer);
+    holdSuppressTimer = setTimeout(() => { holdSuppressClick = false; holdSuppressTimer = null; }, 100);
+  }
 }
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !e.isPrimary) return;
   const button = e.target.closest('.step-btn[data-action]');
   if (!button || button.disabled) return;
   stopHold();
+  clearTimeout(holdSuppressTimer); holdSuppressTimer = null; holdSuppressClick = false;
   const key = button.dataset.key;
   const heldFrom = Date.now() + HOLD_DELAY_MS;
   // Repeats speed up the longer the button is held, so a large change (reps and kilos go up to 9999) stays reachable.
   const repeat = () => {
     // The view is redrawn after every step, so find the live button again and stop at its limit.
-    const live = key && document.querySelector(`.step-btn[data-key="${key}"]`);
+    const live = key && document.querySelector(`.step-btn[data-key="${CSS.escape(key)}"]`);
     if (!live || live.disabled) return;
     if (pendingActions === 0 && !updateBusy) {
       enqueueAction(async () => {
@@ -2584,7 +2606,7 @@ function stopRoutineDrag(commit) {
   if (!d) return;
   routineDrag = null;
   cancelAnimationFrame(d.frame);
-  const clear = () => { d.list.classList.remove('dragging'); d.cards.forEach((card) => { card.style.transform = ''; card.classList.remove('lifted'); }); };
+  const clear = () => { d.list.classList.remove('dragging'); d.cards.forEach((card) => { card.style.transform = ''; card.classList.remove('lifted'); }); if (!savedId) document.querySelector('.saved-card')?.remove(); };
   if (!commit || d.to === d.from) { clear(); return; }
   // Keep the dropped layout until the saved order is drawn, so the card does not jump back first.
   enqueueAction(async () => { try { await moveRoutine(d.id, d.to); } finally { if (d.list.isConnected) clear(); } });
@@ -2608,6 +2630,7 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => { if (routineDrag?.pointerId === e.pointerId) { routineDrag.y = e.clientY; paintRoutineDrag(); } });
 document.addEventListener('pointerup', (e) => { if (routineDrag?.pointerId === e.pointerId) stopRoutineDrag(true); });
 document.addEventListener('pointercancel', (e) => { if (routineDrag?.pointerId === e.pointerId) stopRoutineDrag(false); });
+window.addEventListener('blur', () => { if (routineDrag) stopRoutineDrag(false); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && routineDrag) { e.preventDefault(); stopRoutineDrag(false); return; }
   const grip = e.target.closest?.('.routine-grip');
@@ -2655,7 +2678,7 @@ document.addEventListener('input', (e) => {
     return;
   }
   if (t.id === 'exercise-search') { picker.query = t.value; picker.limit = 40; updateLibraryResults(); return; }
-  if (t.dataset.custom && (draft || picker.mode === 'session')) { customEntry()[t.dataset.custom] = t.value; rememberDraft(); return; }
+  if (t.dataset.custom && (draft || picker.mode === 'session')) { customEntry()[t.dataset.custom] = t.value; if (draft) rememberDraft(); return; }
   if (t.dataset.progression && draft && t.type !== 'checkbox') {
     const exercise = draft.exercises[+t.dataset.i];
     const config = progressionConfig(exercise);
@@ -2845,23 +2868,23 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'library-own') { picker.customOnly = t.checked; picker.limit = 40; updateLibraryResults(); }
   if (t.dataset.action === 'autorest') {
     const checked = t.checked;
-    await mutate((next) => { next.settings.autoRest = checked; if (!checked) next.restEnd = null; });
+    enqueueAction(() => mutate((next) => { next.settings.autoRest = checked; if (!checked) next.restEnd = null; }));
   }
   if (t.dataset.action === 'advancedlogging') {
     const checked = t.checked;
-    await mutate((next) => { next.settings.advancedLogging = checked; });
+    enqueueAction(() => mutate((next) => { next.settings.advancedLogging = checked; }));
   }
   if (t.dataset.action === 'cheers') {
     const checked = t.checked;
-    await mutate((next) => { next.settings.cheers = checked; });
+    enqueueAction(() => mutate((next) => { next.settings.cheers = checked; }));
   }
   if (t.dataset.action === 'restfixed') {
     const fixed = t.checked;
-    await mutate((next) => { next.settings.restMode = fixed ? 'fixed' : 'auto'; });
+    enqueueAction(() => mutate((next) => { next.settings.restMode = fixed ? 'fixed' : 'auto'; }));
   }
   if (t.dataset.action === 'restsecs') {
     const seconds = core.clampInt(t.value, 10, 600, 90);
-    await mutate((next) => { next.settings.restSeconds = seconds; });
+    enqueueAction(() => mutate((next) => { next.settings.restSeconds = seconds; }));
   }
 });
 document.addEventListener('toggle', (e) => {

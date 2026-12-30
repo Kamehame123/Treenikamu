@@ -147,9 +147,9 @@ export function statisticsView(state, filters) {
   const selected = filters.exerciseKey && data.exercises.find((g) => g.key === filters.exerciseKey);
   const pageCount = selected ? Math.max(1, Math.ceil(selected.points.length / 50)) : 1;
   const page = Math.min(Math.max(0, filters.page ?? 0), pageCount - 1);
-  const pagePoints = selected ? [...selected.points].reverse().slice(page * 50, (page + 1) * 50) : [];
+  const pagePoints = selected ? selected.points.toReversed().slice(page * 50, (page + 1) * 50) : [];
   const detail = selected ? `<section class="card"><h2>${esc(selected.name)}: suoritushistoria</h2><p class="muted stat-note">${esc(LOAD_TYPES[selected.tracking?.loadType ?? 'unknown'])}. Paras arvio huomioi vain indeksikelpoiset sarjat; eri RIR-arvojen vaihtelu voi vaikuttaa tähän kuvaajaan.</p>
-    ${trendChart([...pagePoints].reverse().map((x) => ({ at: x.at, value: x.estimate })), 'Kirjatuista työsarjoista laskettu suoritusarvio', 'kg (arvio)')}
+    ${trendChart(pagePoints.toReversed().map((x) => ({ at: x.at, value: x.estimate })), 'Kirjatuista työsarjoista laskettu suoritusarvio', 'kg (arvio)')}
     ${table('Suoritukset: vain toteutuneet, tehdyt sarjat', ['Päivä', 'Sarjat', 'Toistot', 'Suurin kg', 'Arvio (kg)', 'Volyymi (kg)'], pagePoints.map((x) => cells(esc(date(x.at)), fmt(x.sets), x.repSets ? fmt(x.reps) : '—', fmt(x.maxLoad, 2), fmt(x.estimate, 1), x.volumeSets ? fmt(x.volume) : '—')))}
     <div class="stat-ranges" role="group" aria-label="Suoritushistorian sivut"><button class="btn secondary" data-action="statpage" data-page="${page - 1}" data-key="stat-previous-page" ${page === 0 ? 'disabled' : ''}>Uudemmat suoritukset</button><button class="btn secondary" data-action="statpage" data-page="${page + 1}" data-key="stat-next-page" ${page + 1 === pageCount ? 'disabled' : ''}>Vanhemmat suoritukset</button></div><p class="muted small-copy" role="status">Sivu ${page + 1}/${pageCount} · ${selected.points.length} treeniä. Kuvaaja ja taulukko näyttävät saman sivun, enintään 50 suoritusta.</p></section>` : '';
   const leading = data.days.length ? (new Date(`${data.days[0].date}T12:00:00`).getDay() + 6) % 7 : 0;
