@@ -1,4 +1,7 @@
 [
+  { "version": 98, "date": "2027-01-01", "changes": [
+    "Ajastin-näkymään on lisätty YGIG-välilehti (You Go, I Go) 14 pikavalinnalla (30 s – 60 min) ja kierrosmäärän säädöllä, joko jatkuvana tai rajattuna. Intervalliajastimen muokkaukseen on lisätty kierrosten −/+ -painikkeet, pikakestot, intervallien siirto ja monistus sekä kokonaiskeston live-yhteenveto. Käynnissä olevassa ajastimessa on edistymispalkki, ja sovelluksen suorituskykyä sekä vakautta on parannettu. Tallennetut treenit ja historia säilyvät."
+  ] },
   { "version": 97, "date": "2026-12-30", "changes": [
     "Parannettu sovelluksen luotettavuutta, suorituskykyä ja saavutettavuutta: omien liikkeiden lihasryhmät huomioidaan nyt automaattisessa lepoajassa ja kehityksessä, ajastimen Ohita-painike ilmoittaa uuden vaiheen oikein, sykemittarin taustayhdistys ei anna turhaa virheilmoitusta, ja liikehaku sekä asetusten tallennus toimivat sujuvammin. Tallennetut treenit ja historia säilyvät."
   ] },

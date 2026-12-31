@@ -49,6 +49,49 @@ export function sanitizeTimers(raw) {
 // Työ / Lepo quick-add intervals. The factory durations can be replaced per device with "Tee oletus".
 export const TIMER_PRESETS = { work: { label: 'Työ', seconds: 30 }, rest: { label: 'Lepo', seconds: 15 } };
 
+// Quick duration chips shown in the interval editor.
+export const TIMER_QUICK_DURATIONS = Object.freeze([15, 30, 45, 60, 120, 180]);
+
+// Round presets for YGIG (0 = continuous until stopped).
+export const YGIG_ROUND_PRESETS = Object.freeze([0, 3, 5, 8, 10, 12]);
+
+// Default alternating turn intervals for YGIG (You Go I Go).
+export const YGIG_PRESETS = Object.freeze([
+  Object.freeze({ seconds: 30, label: '30 s' }),
+  Object.freeze({ seconds: 45, label: '45 s' }),
+  Object.freeze({ seconds: 60, label: '60 s' }),
+  Object.freeze({ seconds: 90, label: '90 s' }),
+  Object.freeze({ seconds: 120, label: '120 s' }),
+  Object.freeze({ seconds: 180, label: '3 min' }),
+  Object.freeze({ seconds: 300, label: '5 min' }),
+  Object.freeze({ seconds: 420, label: '7 min' }),
+  Object.freeze({ seconds: 600, label: '10 min' }),
+  Object.freeze({ seconds: 900, label: '15 min' }),
+  Object.freeze({ seconds: 1200, label: '20 min' }),
+  Object.freeze({ seconds: 1800, label: '30 min' }),
+  Object.freeze({ seconds: 2700, label: '45 min' }),
+  Object.freeze({ seconds: 3600, label: '60 min' }),
+]);
+
+// Builds an alternating two-turn YGIG timer (repeats = 0 runs continuously until stopped).
+export function ygigTimer(seconds, repeats = 0) {
+  const secs = int(seconds, 1, TIMER_MAX_SECONDS, 60);
+  const reps = int(repeats, 0, TIMER_MAX_REPEATS, 0);
+  const preset = YGIG_PRESETS.find((p) => p.seconds === secs);
+  const label = preset ? preset.label : formatLength(secs);
+  return {
+    id: `ygig-${secs}-${reps}`,
+    kind: 'ygig',
+    name: `YGIG ${label}`,
+    seconds: secs,
+    repeats: reps,
+    intervals: [
+      { id: 'ygig-1', label: 'Vuoro 1', seconds: secs },
+      { id: 'ygig-2', label: 'Vuoro 2', seconds: secs },
+    ],
+  };
+}
+
 // Which preset an interval label stands for (case-insensitive), or null.
 export function presetKind(label) {
   const l = text(label, 60).toLowerCase();
@@ -68,15 +111,14 @@ export function sanitizeDefaults(raw) {
 export const presetSeconds = (defaults, kind) => sanitizeDefaults(defaults)[kind] ?? TIMER_PRESETS[kind].seconds;
 
 export const intervalLabel = (timer, index) => timer.intervals[index].label || `Intervalli ${index + 1}`;
-export const totalSeconds = (timer) => timer.repeats * timer.intervals.reduce((sum, i) => sum + i.seconds, 0);
+export const totalSeconds = (timer) => timer.repeats === 0 ? 0 : timer.repeats * timer.intervals.reduce((sum, i) => sum + i.seconds, 0);
 
 // Where a run is after `elapsedMs` of running time (paused time excluded). Works from elapsed time, not
 // from counting ticks, so throttled background timers cannot make it drift.
 export function phaseAt(timer, elapsedMs) {
   const roundMs = timer.intervals.reduce((sum, i) => sum + i.seconds, 0) * 1000;
-  const totalMs = roundMs * timer.repeats;
   const elapsed = Math.max(0, elapsedMs);
-  if (elapsed >= totalMs) {
+  if (timer.repeats > 0 && elapsed >= roundMs * timer.repeats) {
     return { done: true, round: timer.repeats, index: timer.intervals.length - 1, remainingMs: 0 };
   }
   const round = Math.floor(elapsed / roundMs);
@@ -89,14 +131,21 @@ export function phaseAt(timer, elapsedMs) {
   return { done: true, round: timer.repeats, index: timer.intervals.length - 1, remainingMs: 0 };
 }
 
-// A run is { id, startedAt, pausedAt (or null), pausedMs }.
+// A run is { id, startedAt, pausedAt (or null), pausedMs }, or for YGIG also { kind: 'ygig', seconds, repeats }.
 export const runElapsed = (run, now) => (run.pausedAt ?? now) - run.startedAt - run.pausedMs;
 
 export function sanitizeRun(raw, timers) {
-  if (!raw || typeof raw !== 'object' || !timers.some((t) => t.id === raw.id)) return null;
+  if (!raw || typeof raw !== 'object') return null;
   const startedAt = Number(raw.startedAt), pausedMs = Number(raw.pausedMs);
   const pausedAt = raw.pausedAt === null ? null : Number(raw.pausedAt);
   if (![startedAt, pausedMs].every(Number.isFinite) || pausedMs < 0 || (pausedAt !== null && !Number.isFinite(pausedAt))) return null;
+  if (raw.kind === 'ygig') {
+    const seconds = raw.seconds, repeats = raw.repeats ?? 0;
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > TIMER_MAX_SECONDS) return null;
+    if (!Number.isInteger(repeats) || repeats < 0 || repeats > TIMER_MAX_REPEATS) return null;
+    return { kind: 'ygig', id: `ygig-${seconds}-${repeats}`, seconds, repeats, startedAt, pausedAt, pausedMs };
+  }
+  if (!timers.some((t) => t.id === raw.id)) return null;
   return { id: raw.id, startedAt, pausedAt, pausedMs };
 }
 
@@ -143,3 +192,22 @@ export const formatLength = (seconds) => {
   const m = Math.floor(seconds / 60), s = seconds % 60;
   return m && s ? `${m} min ${s} s` : m ? `${m} min` : `${s} s`;
 };
+
+// Live total-time summary for the interval timer editor.
+export function draftSummary(draft) {
+  const intervals = draft?.intervals ?? [];
+  const count = intervals.length;
+  const intText = `${count} ${count === 1 ? 'intervalli' : 'intervallia'}`;
+  let roundSeconds = 0;
+  for (const [n, i] of intervals.entries()) {
+    const parsed = intervalSeconds(i, n);
+    if (parsed.error) return `${intText} · tarkista kesto`;
+    roundSeconds += parsed.seconds;
+  }
+  const repeats = Number(String(draft?.repeats ?? '').trim() || NaN);
+  if (!Number.isInteger(repeats) || repeats < 1 || repeats > TIMER_MAX_REPEATS) {
+    return `${intText} · kierrosten määrä 1–${TIMER_MAX_REPEATS}`;
+  }
+  const repText = `${repeats} ${repeats === 1 ? 'kierros' : 'kierrosta'}`;
+  return `${intText} · ${repText} · yhteensä ${formatLength(roundSeconds * repeats)}`;
+}

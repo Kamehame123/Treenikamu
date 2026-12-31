@@ -657,6 +657,11 @@ function bestOf(attempts) {
 
 export const bestResults = (history, key) => bestOf(wodAttempts(history, key));
 
+export function wodPastSummary(history, key) {
+  const attempts = wodAttempts(history, key);
+  return { previous: attempts[0] ?? null, best: bestOf(attempts) };
+}
+
 // A record needs an earlier comparable result in the same division to beat; the first try is a baseline.
 export function isPersonalRecord(history, key, result) {
   if (!result || result.kind === 'none') return false;

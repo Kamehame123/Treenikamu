@@ -303,6 +303,103 @@ try {
             await tapConfirm(button(page, 'Lopeta'));
           }
         });
+
+        await run('YGIG tab: arrow keys, 14 presets, alternation, Vaihto, pause, reload, finite completion, axe and 320px layout', async (page) => {
+          await page.setViewportSize({ width: 320, height: 640 });
+          const rawBefore = await page.evaluate(() => localStorage.getItem('gym-tracker-v1'));
+          await openTimer(page);
+          // Arrow key switches from Ajastin to YGIG tab.
+          await page.locator('#tab-intervals').focus();
+          await page.keyboard.press('ArrowRight');
+          await page.locator('#panel-ygig').waitFor();
+          assert.equal(await page.locator('#tab-ygig').getAttribute('aria-selected'), 'true');
+          assert.deepEqual(
+            await page.locator('.ygig-preset').allInnerTexts(),
+            ['30 s', '45 s', '60 s', '90 s', '120 s', '3 min', '5 min', '7 min', '10 min', '15 min', '20 min', '30 min', '45 min', '60 min'],
+          );
+          // Check touch target size (>= 48px) and axe / overflow in Dark and Aurora.
+          for (const theme of ['dark', 'aurora']) {
+            await page.evaluate((t) => window.TrackerAppearance?.set(t), theme);
+            const result = await new AxeBuilder({ page }).analyze();
+            assert.deepEqual(result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), [], `ygig ${theme}`);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `ygig ${theme} overflow`);
+            const minH = await page.locator('.ygig-preset, .timer-tab').evaluateAll((els) => Math.min(...els.map((el) => el.getBoundingClientRect().height)));
+            assert.ok(minH >= 47.5, `ygig touch target height ${minH}`);
+          }
+          // Run continuous 60 s YGIG with fake clock.
+          const now = new Date();
+          await page.clock.install({ time: now });
+          await page.clock.pauseAt(new Date(now.getTime() + 10000));
+          await page.reload();
+          await openTimer(page);
+          await tap(page.locator('#tab-ygig'));
+          await tap(page.locator('[data-key="ygig-60"]'));
+          assert.equal(await text(page, 'trun-round'), 'Kierros 1');
+          assert.equal(await text(page, 'trun-label'), 'Vuoro 1');
+          assert.equal(await text(page, 'trun-next'), 'Seuraavaksi - Vuoro 2');
+          assert.equal(await page.locator('[data-key="timer-skip"]').innerText(), 'Vaihto');
+          await page.clock.runFor(60000);
+          assert.equal(await text(page, 'trun-label'), 'Vuoro 2');
+          assert.equal(await text(page, 'trun-next'), 'Seuraavaksi - Vuoro 1');
+          assert.equal(await page.locator('.timer-card').getAttribute('data-turn'), '2');
+          // Manual skip ("Vaihto") advances to next turn and round.
+          await tap(page.locator('[data-key="timer-skip"]'));
+          assert.equal(await text(page, 'trun-round'), 'Kierros 2');
+          assert.equal(await text(page, 'trun-label'), 'Vuoro 1');
+          // Pause and reload survival.
+          await tap(button(page, 'Tauko'));
+          await page.reload();
+          await page.getByRole('heading', { name: 'YGIG 60 s', exact: true }).waitFor();
+          assert.equal(await text(page, 'trun-round'), 'Kierros 2');
+          await tapConfirm(button(page, 'Lopeta'));
+          // Finite YGIG run (2 rounds of 30 s) finishes cleanly.
+          await tap(page.locator('#tab-ygig'));
+          await tap(page.locator('[data-key="ygig-r-plus"]'));
+          await tap(page.locator('[data-key="ygig-r-plus"]'));
+          assert.match(await text(page, 'ygig-rounds-status'), /2 kierrosta/);
+          await tap(page.locator('[data-key="ygig-30"]'));
+          await page.clock.runFor(120000);
+          await page.locator('[aria-label="Ajastin valmis"]').waitFor();
+          assert.equal(await page.evaluate(() => localStorage.getItem('gym-tracker-v1')), rawBefore, 'YGIG does not touch training data');
+        });
+
+        await run('YGIG turn 2 has no axe violations in Dark or Aurora', async (page) => {
+          await page.setViewportSize({ width: 320, height: 640 });
+          await openTimer(page);
+          await tap(page.locator('#tab-ygig'));
+          await tap(page.locator('[data-key="ygig-60"]'));
+          await tap(page.locator('[data-key="timer-skip"]'));
+          assert.equal(await page.locator('.timer-card').getAttribute('data-turn'), '2');
+          for (const theme of ['dark', 'aurora']) {
+            await page.evaluate((t) => window.TrackerAppearance?.set(t), theme);
+            const result = await new AxeBuilder({ page }).analyze();
+            assert.deepEqual(result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), [], `ygig turn 2 ${theme}`);
+          }
+          await tapConfirm(button(page, 'Lopeta'));
+        });
+
+        await run('easier timer editor: repeat steppers, quick durations, reorder, duplicate, live summary and progress bar', async (page) => {
+          await openTimer(page);
+          await tap(page.locator('[data-key="timernew"]'));
+          await tap(page.locator('[data-key="tf-rep-plus"]'));
+          assert.equal(await page.locator('[data-key="tf-repeats"]').inputValue(), '2');
+          await tap(page.locator('[data-key="tq-0-30"]'));
+          assert.equal(await page.locator('[data-key="ts-0"]').inputValue(), '30');
+          assert.match(await text(page, 'timer-draft-summary'), /1 intervalli · 2 kierrosta · yhteensä 1 min/);
+          await page.locator('[data-key="tl-0"]').fill('Työ');
+          await tap(page.locator('[data-key="tdup-0"]'));
+          assert.equal(await page.locator('[data-key="tl-1"]').inputValue(), 'Työ');
+          await page.locator('[data-key="tl-1"]').fill('Lepo');
+          await tap(page.locator('[data-key="tq-1-15"]'));
+          assert.match(await text(page, 'timer-draft-summary'), /2 intervallia · 2 kierrosta · yhteensä 1 min 30 s/);
+          await tap(page.locator('[data-key="tup-1"]'));
+          assert.equal(await page.locator('[data-key="tl-0"]').inputValue(), 'Lepo');
+          assert.equal(await page.locator('[data-key="tl-1"]').inputValue(), 'Työ');
+          await tap(page.locator('[data-key="timer-save"]'));
+          await tap(button(page, 'Käynnistä: Sarja 1'));
+          assert.equal(await page.locator('#trun-progress').count(), 1);
+          await tapConfirm(button(page, 'Lopeta'));
+        });
       });
     } finally { await browser.close(); }
   }

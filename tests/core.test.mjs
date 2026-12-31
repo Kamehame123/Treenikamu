@@ -1151,3 +1151,12 @@ test('mergeState and replaceState clone incoming records so later mutations do n
   replaced.extraList[0].value = 'replaced';
   assert.deepEqual(incoming, snapshot);
 });
+
+test('saveStateResult accepts a pre-serialized JSON string and preserves exact return shape', () => {
+  const store = mem();
+  const state = c.defaultState();
+  const serialized = JSON.stringify(state);
+  const res = c.saveStateResult(store, state, serialized);
+  assert.deepEqual(res, { ok: true, quota: false });
+  assert.equal(store.getItem(c.STORAGE_KEY), serialized);
+});

@@ -430,10 +430,10 @@ export function saveState(storage, state) { return saveStateResult(storage, stat
 export const isQuotaError = (e) => !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
 
 // Like saveState, but tells a full browser storage apart from other failures so the UI can say what to do.
-export function saveStateResult(storage, state) {
+export function saveStateResult(storage, state, serialized = null) {
   try {
     if (storageProblem(storage.getItem?.(STORAGE_KEY))) return { ok: false, quota: false };
-    storage.setItem(STORAGE_KEY, JSON.stringify(state));
+    storage.setItem(STORAGE_KEY, serialized ?? JSON.stringify(state));
     return { ok: true, quota: false };
   } catch (e) {
     return { ok: false, quota: isQuotaError(e) };

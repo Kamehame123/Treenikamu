@@ -12,7 +12,7 @@ import { escapeHtml as esc } from './statistics-ui.js';
 import {
   MAX_WODS, MAX_MOVEMENTS, WOD_FORMATS, FORMAT_LABELS, FORMAT_HELP, SCORE_LABELS, FORMAT_SCORES, FORMAT_DEFAULTS,
   SCHEME_CHIPS, MODALITY_LABELS, DIVISIONS, sanitizeWod, parseScheme, boardLines, modalities, movementLine, wodMinutes, wodPartLabel,
-  wodTitle, formatScore, resultLabel, previousResult, bestResults, isPersonalRecord, clockFace,   formatTime, wodHeadline, wodKey, resultFields,
+  wodTitle, formatScore, resultLabel, previousResult, wodPastSummary, isPersonalRecord, clockFace,   formatTime, wodHeadline, wodKey, resultFields,
 } from './wod.js';
 import { GYM_PROGRAMS } from './gym-programs.js';
 import { DEFAULT_WARMUP, DEFAULT_COOLDOWN, TEMPLATES, TEMPLATE_GROUPS, SEXES, templateWod, templateRoutine } from './wod-templates.js';
@@ -255,9 +255,8 @@ export function sessionBlock(kind, block, icon) {
 
 // The latest result and the best of each version. The first try has nothing to compare with.
 function wodPast(w, history) {
-  const previous = previousResult(history, w.key);
+  const { previous, best } = wodPastSummary(history, w.key);
   if (!previous) return w.score === 'none' ? '' : '<div class="wod-past"><p>Ensimmäinen kerta: tulos on lähtötasosi.</p></div>';
-  const best = bestResults(history, w.key);
   const bests = Object.keys(DIVISIONS).filter((d) => best[d]).map((d) => `${DIVISIONS[d]} ${formatScore(best[d].result)}`);
   return `<div class="wod-past"><p>Edellinen ${shortDate(previous.at)}: ${esc(resultLabel(previous.result))}</p>${bests.length ? `<p>Ennätys: ${esc(bests.join(' · '))}</p>` : ''}</div>`;
 }

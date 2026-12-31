@@ -547,6 +547,18 @@ button.stat-tile { font: inherit; text-align: inherit; color: inherit; padding: 
 .timer-item { display: grid; gap: var(--control-gap); }
 .timer-item h2 { font-size: 16px; overflow-wrap: anywhere; }
 .timer-steps { margin: 0; padding-left: 22px; display: grid; gap: var(--space-1); color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.timer-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.timer-tab { position: relative; min-height: 48px; padding: var(--space-2) var(--space-3); border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.timer-tab[aria-selected="true"] { background: var(--card); color: var(--text); }
+.timer-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 20%; right: 20%; bottom: 4px; height: 3px; border-radius: 99px; background: var(--accent); }
+.timer-tab:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.timer-panel { display: grid; gap: var(--control-gap); min-width: 0; }
+.timer-draft-summary { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timer-repeat-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: var(--control-gap); align-items: center; }
+.timer-repeat-row input { text-align: center; font-variant-numeric: tabular-nums; }
+.timer-fieldset-head { display: flex; justify-content: flex-end; gap: var(--space-1); margin-top: calc(var(--space-1) * -1); }
+.timer-quick-durs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.timer-dur-chip { min-width: 48px; min-height: 48px; padding: var(--space-1) var(--space-3); font-size: 13px; }
 .timer-item-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); align-items: center; }
 .timer-item-actions .delete { color: var(--danger); }
 .timer-editor { display: grid; gap: var(--control-gap); }
@@ -563,7 +575,14 @@ button.stat-tile { font: inherit; text-align: inherit; color: inherit; padding: 
 .timer-editor .field small { display: block; margin-top: var(--space-1); font-weight: 400; }
 .timer-card { display: grid; gap: var(--space-2); justify-items: center; text-align: center; padding: var(--space-5) var(--card-padding); min-width: 0; }
 .timer-round { max-width: 100%; font-size: clamp(36px, 13vw, 60px); font-weight: 800; line-height: 1.1; letter-spacing: -.01em; color: var(--accent); }
+.timer-card[data-turn="2"] .timer-round { color: var(--focus); }
 .timer-clock { font-size: clamp(64px, 24vw, 120px); font-weight: 800; line-height: 1.05; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.timer-clock.long { font-size: clamp(44px, 16vw, 96px); }
+.timer-card[data-paused="true"] .timer-clock { opacity: .65; }
+.timer-progress { width: 100%; max-width: 320px; height: 8px; overflow: hidden; border: 0; border-radius: 99px; background: var(--line); accent-color: var(--accent); appearance: none; }
+.timer-progress::-webkit-progress-bar { border-radius: 99px; background: var(--line); }
+.timer-progress::-webkit-progress-value { border-radius: 99px; background: var(--accent); transition: width .25s linear; }
+.timer-progress::-moz-progress-bar { border-radius: 99px; background: var(--accent); }
 .timer-label { max-width: 100%; margin: 0; font-size: clamp(26px, 7vw, 36px); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
 .timer-step { font-size: 0.55em; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .timer-next { max-width: 100%; font-size: 16px; font-weight: 400; font-style: italic; line-height: 1.4; overflow-wrap: anywhere; }
@@ -573,6 +592,20 @@ button.stat-tile { font: inherit; text-align: inherit; color: inherit; padding: 
 .timer-run-controls { grid-template-columns: repeat(3, minmax(0, 150px)); justify-content: center; gap: var(--space-3); }
 .timer-run-controls .btn { aspect-ratio: 1; min-height: 0; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border-radius: 24px; font-size: 20px; font-weight: 800; }
 .timer-run-controls .icon { width: 36px; height: 36px; }
+.ygig-rounds-card { display: grid; gap: var(--control-gap); min-width: 0; }
+.ygig-rounds-head { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); }
+.ygig-rounds-head p { margin: 0; }
+.ygig-rounds-step { display: flex; gap: var(--space-2); }
+.ygig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr)); gap: var(--control-gap); }
+.ygig-preset { min-height: 56px; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; justify-content: center; }
+.ygig-preset .icon { width: 16px; height: 16px; flex-shrink: 0; }
+@media (forced-colors: active) {
+  .timer-tab[aria-selected="true"] { border: 2px solid Highlight; }
+  .timer-progress { border: 1px solid CanvasText; }
+  .timer-progress::-webkit-progress-value { background: Highlight; }
+  .timer-progress::-moz-progress-bar { background: Highlight; }
+  .timer-dur-chip[aria-pressed="true"] { border: 2px solid Highlight; }
+}
 
 /* Functional training ("Toiminnallinen treeni") editor */
 #app.view-newtype { max-width: 540px; }

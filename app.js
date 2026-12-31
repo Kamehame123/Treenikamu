@@ -7,7 +7,7 @@ import { pickCheer, pickRecordCheer } from './cheers.js';
 import { createMonitor, hrSupported, emptyHr, addHrSample, summarizeHr } from './heartrate.js';
 import { buildStatistics, configureIndex, libraryTracking, localDateKey, shiftDays, sanitizeTracking, LOAD_TYPES } from './statistics.js';
 import { escapeHtml as esc, statisticsView, recordsView, trackingEditor, historySets } from './statistics-ui.js';
-import { TIMER_MAX_INTERVALS, TIMER_MAX_SEQUENCES, TIMER_PRESETS, defaultTimerName, buildTimer, newInterval, draftFrom, phaseAt, runElapsed, sanitizeRun, intervalLabel, intervalSeconds, presetKind, presetSeconds, totalSeconds, formatClock, formatLength } from './timer.js';
+import { TIMER_MAX_INTERVALS, TIMER_MAX_REPEATS, TIMER_MAX_SEQUENCES, TIMER_PRESETS, TIMER_QUICK_DURATIONS, YGIG_PRESETS, YGIG_ROUND_PRESETS, ygigTimer, draftSummary, defaultTimerName, buildTimer, newInterval, draftFrom, phaseAt, runElapsed, sanitizeRun, intervalLabel, intervalSeconds, presetKind, presetSeconds, totalSeconds, formatClock, formatLength } from './timer.js';
 import { MAX_WODS, MAX_MOVEMENTS, WOD_FORMATS, FORMAT_LABELS, FORMAT_HELP, SCORE_LABELS, FORMAT_SCORES, DIVISIONS, parseScheme, wodPartLabel, wodTitle, resultFields, buildResult, resultLabel, isPersonalRecord, clockFace, startClock, pauseClock, resumeClock, settleClock, stopClock, addLap, undoLap } from './wod.js';
 import { BLOCK_KINDS, WOD_TEXT_FIELDS, editorMovement, newEditorWod, switchFormat, newBlock, normalizeFunctionalDraft, typeChoices, wodGuide, blockSection, wodEditor, paintWodEditor, templateGallery, gymProgramGallery, isTemplateGroup, isSex, sessionBlock, sessionWodCard, clockScreen, clockParts, clockStatus, isFunctionalRoutine, routineWodPills, routineLastResults, historyWork, historyWods, historyWodEditor } from './wod-ui.js';
 import { gymProgramById, gymProgramRoutine } from './gym-programs.js';
@@ -134,10 +134,13 @@ let settingsOpen = false;
 let backupOpen = false;
 const statisticsFilters = { range: '12w', from: localDateKey(shiftDays(Date.now(), -83)), to: localDateKey(Date.now()), routineId: '', exerciseKey: '', page: 0 };
 // Interval timer editor draft and cue state: in memory only. null cue = a restored run, which must not beep on reload.
+let timerTab = timerRun?.kind === 'ygig' ? 'ygig' : 'intervals';
+let ygigRepeats = 0;
 let timerDraft = null;
 let timerError = '';
 let timerCue = null;
 let audioContext = null;
+const activeTimer = (run = timerRun) => !run ? null : run.kind === 'ygig' ? ygigTimer(run.seconds, run.repeats) : (state.timers ?? []).find((t) => t.id === run.id) ?? null;
 // mode 'draft' picks for the program editor; mode 'session' swaps or adds an exercise in the active workout only.
 let picker = { query: '', category: '', equipment: '', customOnly: false, limit: 40, target: null, adding: true, keepOpen: false, added: [], mode: 'draft' };
 let customError = '';
@@ -213,6 +216,7 @@ function onHrChange(info) {
   if (text) announce(text);
   const hadFocus = document.activeElement?.dataset?.key?.startsWith('hr');
   if (view === 'home' || view === 'workout') render();
+  else syncTicker();
   if (hadFocus) document.querySelector('[data-key="hrconnect"], [data-key="hrdisconnect"]')?.focus({ preventScroll: true });
 }
 const hr = createMonitor({
@@ -294,11 +298,12 @@ async function mutate(change, { critical = false, sessionId = null, patch = null
     }
     const next = structuredClone(state);
     if (change(next) === false) return false;
-    const result = core.saveStateResult(storage, next);
+    const serialized = JSON.stringify(next);
+    const result = core.saveStateResult(storage, next, serialized);
     const saved = result.ok;
     const wasHealthy = storageOk && !saveMessage;
     storageOk = saved;
-    if (saved) { durableRaw = JSON.stringify(next); saveConflict = false; }
+    if (saved) { durableRaw = serialized; saveConflict = false; }
     saveMessage = saved ? ''
       : result.quota ? 'Selaimen tallennustila on täynnä, joten muutosta ei voitu tallentaa. Muutokset ovat vain tässä välilehdessä. Vie varmuuskopio nyt ja vapauta tilaa (esimerkiksi poista vanhoja harjoituksia varmuuskopion jälkeen). Älä sulje välilehteä ennen kuin tallennus onnistuu.'
       : critical ? 'Muutosta ei voitu tallentaa. Harjoitus on yhä tallessa tässä välilehdessä. Yritä uudelleen ennen sulkemista.' : 'Muutokset ovat vain tässä välilehdessä. Tallennus ei onnistu. Älä sulje välilehteä ennen tallentamista.';
@@ -700,6 +705,14 @@ function timerChrome(back, body) {
   return `${brand()}${warn()}${back}<div class="statistics-content">${body}</div>`;
 }
 
+function timerTabs() {
+  const tab = (id, label) => {
+    const selected = timerTab === id;
+    return `<button type="button" class="timer-tab" role="tab" id="tab-${id}" aria-selected="${selected}" aria-controls="panel-${id}" tabindex="${selected ? 0 : -1}" data-action="timertab" data-tab="${id}" data-key="tab-${id}">${label}</button>`;
+  };
+  return `<div class="timer-tabs" role="tablist" aria-label="Ajastintila">${tab('intervals', 'Ajastin')}${tab('ygig', 'YGIG')}</div>`;
+}
+
 function timerListView(timers) {
   const items = timers.map((t) => {
     const id = esc(t.id);
@@ -709,23 +722,48 @@ function timerListView(timers) {
   const empty = `<div class="empty-state">${icon('clock')}<h3>Ei vielä ajastinsarjoja</h3><p>Luo sarja, jossa on intervalleja, selitykset ja kierrosten määrä.</p></div>`;
   const add = timers.length >= TIMER_MAX_SEQUENCES ? '' : `<button class="btn ${timers.length ? 'secondary' : 'primary'}" data-action="timernew" data-key="timernew">${icon('plus')} Uusi sarja</button>`;
   return timerChrome(`<button class="btn ghost back" data-action="home" data-key="timer-back">${icon('back')} Harjoituksiin</button>`,
-    `<div class="stat-heading"><h1 tabindex="-1">Ajastin</h1><p class="muted">Intervalliajastin: määritä jaksot selityksineen ja kierrosten määrä.</p></div>${timers.length ? `<ul class="list timer-list">${items}</ul>` : empty}${add}`);
+    `<div class="stat-heading"><h1 tabindex="-1">Ajastin</h1><p class="muted">Intervalliajastin: määritä jaksot selityksineen ja kierrosten määrä.</p></div>${timerTabs()}<div role="tabpanel" id="panel-intervals" aria-labelledby="tab-intervals" class="timer-panel">${timers.length ? `<ul class="list timer-list">${items}</ul>` : empty}${add}</div>`);
+}
+
+function ygigView() {
+  const roundChips = YGIG_ROUND_PRESETS.map((n) => {
+    const label = n === 0 ? 'Jatkuva' : `${n}`;
+    return `<button type="button" class="chip" data-action="ygigrounds" data-rounds="${n}" data-key="ygig-r-${n}" aria-pressed="${ygigRepeats === n}" aria-label="${n === 0 ? 'Jatkuva toisto' : `${n} kierrosta`}">${label}</button>`;
+  }).join('');
+  const roundStatus = ygigRepeats === 0 ? 'Jatkuva (pysäytetään käsin)' : `${ygigRepeats} ${ygigRepeats === 1 ? 'kierros' : 'kierrosta'} (${ygigRepeats * 2} vuoroa)`;
+  const presets = YGIG_PRESETS.map((p) => `<button type="button" class="btn secondary ygig-preset" data-action="ygigstart" data-seconds="${p.seconds}" data-repeats="${ygigRepeats}" data-key="ygig-${p.seconds}" aria-label="Käynnistä YGIG ${p.label}">${icon('play')}<span>${p.label}</span></button>`).join('');
+  return timerChrome(`<button class="btn ghost back" data-action="home" data-key="timer-back">${icon('back')} Harjoituksiin</button>`,
+    `<div class="stat-heading"><h1 tabindex="-1">Ajastin</h1><p class="muted">YGIG (You Go, I Go): vuorotellen Vuoro 1 ja Vuoro 2 valitulla välillä.</p></div>${timerTabs()}<div role="tabpanel" id="panel-ygig" aria-labelledby="tab-ygig" class="timer-panel"><section class="card ygig-rounds-card" aria-label="Kierrokset"><div class="ygig-rounds-head"><div><span class="eyebrow">KIERROKSET</span><p class="small-copy muted" id="ygig-rounds-status">${roundStatus}</p></div><div class="ygig-rounds-step"><button type="button" class="btn secondary icon-button" data-action="ygigroundsstep" data-delta="-1" data-key="ygig-r-minus" aria-label="Vähennä kierroksia" ${ygigRepeats <= 0 ? 'disabled' : ''}>−</button><button type="button" class="btn secondary icon-button" data-action="ygigroundsstep" data-delta="1" data-key="ygig-r-plus" aria-label="Lisää kierroksia" ${ygigRepeats >= TIMER_MAX_REPEATS ? 'disabled' : ''}>+</button></div></div><div class="chip-row" role="group" aria-label="Kierrosvalinnat">${roundChips}</div></section><div class="ygig-grid" role="group" aria-label="Aloitusvälit">${presets}</div></div>`);
+}
+
+function intervalTotalSeconds(i) {
+  const m = String(i.min).trim() === '' ? 0 : Number(i.min);
+  const s = String(i.sec).trim() === '' ? 0 : Number(i.sec);
+  return Number.isInteger(m) && Number.isInteger(s) && m >= 0 && s >= 0 && s <= 59 ? m * 60 + s : -1;
 }
 
 function timerEditorView(timers) {
   const d = timerDraft;
   const placeholder = defaultTimerName(timers.filter((t) => t.id !== d.id));
-  const intervals = d.intervals.map((i, n) => `<fieldset class="timer-fieldset"><legend>Intervalli ${n + 1}</legend>
+  const repVal = Number(String(d.repeats).trim() || NaN);
+  const intervals = d.intervals.map((i, n) => {
+    const curSec = intervalTotalSeconds(i);
+    const chips = TIMER_QUICK_DURATIONS.map((sec) => `<button type="button" class="chip timer-dur-chip" data-action="timerquickdur" data-i="${n}" data-seconds="${sec}" data-key="tq-${n}-${sec}" aria-pressed="${curSec === sec}">${formatLength(sec)}</button>`).join('');
+    const full = d.intervals.length >= TIMER_MAX_INTERVALS;
+    return `<fieldset class="timer-fieldset"><legend>Intervalli ${n + 1}</legend>
+    <div class="timer-fieldset-head"><button type="button" class="btn small ghost icon-button" data-action="timerintup" data-i="${n}" data-key="tup-${n}" aria-label="Siirrä intervalli ${n + 1} ylös" ${n === 0 ? 'disabled' : ''}>↑</button><button type="button" class="btn small ghost icon-button" data-action="timerintdown" data-i="${n}" data-key="tdown-${n}" aria-label="Siirrä intervalli ${n + 1} alas" ${n === d.intervals.length - 1 ? 'disabled' : ''}>↓</button><button type="button" class="btn small ghost" data-action="timerintdup" data-i="${n}" data-key="tdup-${n}" aria-label="Monista intervalli ${n + 1}" ${full ? 'disabled' : ''}>Monista</button></div>
     <label class="field">Selitys<input type="text" maxlength="60" placeholder="esim. Juoksu" value="${esc(i.label)}" data-tf="label" data-ti="${n}" data-key="tl-${n}"></label>
     <div class="timer-duration"><label class="field">Minuutit<input type="number" inputmode="numeric" min="0" max="180" step="1" placeholder="0" value="${esc(i.min)}" data-tf="min" data-ti="${n}" data-key="tm-${n}"></label><label class="field">Sekunnit<input type="number" inputmode="numeric" min="0" max="59" step="1" placeholder="0" value="${esc(i.sec)}" data-tf="sec" data-ti="${n}" data-key="ts-${n}"></label></div>
-    <div class="timer-fieldset-actions"><button class="btn small delete" data-action="timerdelint" data-i="${n}" data-key="tdelint-${n}" aria-label="Poista intervalli ${n + 1}" ${d.intervals.length < 2 ? 'disabled' : ''}>Poista intervalli</button><button class="btn small timer-default" data-action="timerdefault" data-i="${n}" data-key="tdef-${n}" aria-label="Tee oletus intervalli ${n + 1}" ${presetKind(i.label) ? '' : 'hidden'}>Tee oletus</button></div></fieldset>`).join('');
+    <div class="timer-quick-durs" role="group" aria-label="Pikakestot intervallille ${n + 1}">${chips}</div>
+    <div class="timer-fieldset-actions"><button class="btn small delete" data-action="timerdelint" data-i="${n}" data-key="tdelint-${n}" aria-label="Poista intervalli ${n + 1}" ${d.intervals.length < 2 ? 'disabled' : ''}>Poista intervalli</button><button class="btn small timer-default" data-action="timerdefault" data-i="${n}" data-key="tdef-${n}" aria-label="Tee oletus intervalli ${n + 1}" ${presetKind(i.label) ? '' : 'hidden'}>Tee oletus</button></div></fieldset>`;
+  }).join('');
   const error = timerError ? `<div class="banner" role="alert" id="timer-err" tabindex="-1"><div>${esc(timerError)}</div></div>` : '';
   const full = d.intervals.length >= TIMER_MAX_INTERVALS ? 'disabled' : '';
   const preset = (kind) => `<button class="btn secondary timer-preset" data-action="timeradd${kind}" data-key="timer-${kind}" ${full}>${TIMER_PRESETS[kind].label} <span class="timer-preset-time">${formatClock(presetSeconds(state.timerDefaults, kind) * 1000)}</span></button>`;
   return timerChrome(`<button class="btn ghost back" data-action="timercancel" data-key="timer-cancel-top">${icon('back')} Ajastimiin</button>`,
-    `<div class="stat-heading"><h1 tabindex="-1">${d.id ? 'Muokkaa sarjaa' : 'Uusi sarja'}</h1><p class="muted">Intervallit suoritetaan järjestyksessä ja koko sarja toistetaan valitun kierrosmäärän verran.</p></div>
+    `<div class="stat-heading"><h1 tabindex="-1">${d.id ? 'Muokkaa sarjaa' : 'Uusi sarja'}</h1><p class="muted">Intervallit suoritetaan järjestyksessä ja koko sarja toistetaan valitun kierrosmäärän verran.</p><p class="timer-draft-summary small-copy muted" id="timer-draft-summary" role="status">${esc(draftSummary(d))}</p></div>
     <div class="card timer-editor"><label class="field">Sarjan nimi<input type="text" maxlength="60" placeholder="${esc(placeholder)}" value="${esc(d.name)}" data-tf="name" data-key="tf-name"><small class="muted">Jos nimeä ei anneta, käytetään nimeä ${esc(placeholder)}.</small></label>
-    <label class="field">Kierrosten määrä<input type="number" inputmode="numeric" min="1" max="99" step="1" value="${esc(d.repeats)}" data-tf="repeats" data-key="tf-repeats"></label></div>
+    <div class="field"><label for="tf-repeats-input">Kierrosten määrä</label><div class="timer-repeat-row"><button type="button" class="btn secondary icon-button" data-action="timerrepstep" data-delta="-1" data-key="tf-rep-minus" aria-label="Vähennä kierroksia" ${Number.isInteger(repVal) && repVal <= 1 ? 'disabled' : ''}>−</button><input id="tf-repeats-input" type="number" inputmode="numeric" min="1" max="99" step="1" value="${esc(d.repeats)}" data-tf="repeats" data-key="tf-repeats"><button type="button" class="btn secondary icon-button" data-action="timerrepstep" data-delta="1" data-key="tf-rep-plus" aria-label="Lisää kierroksia" ${Number.isInteger(repVal) && repVal >= TIMER_MAX_REPEATS ? 'disabled' : ''}>+</button></div></div></div>
     ${intervals}
     <div class="timer-add-row">${preset('work')}<button class="btn secondary" data-action="timeraddint" data-key="timer-add" ${full}>${icon('plus')} Lisää intervalli</button>${preset('rest')}</div>
     ${error}
@@ -734,10 +772,14 @@ function timerEditorView(timers) {
 
 function timerRunSnapshot(timer) {
   const phase = phaseAt(timer, runElapsed(timerRun, Date.now()));
-  const hasNext = !phase.done && (phase.index < timer.intervals.length - 1 || phase.round < timer.repeats);
+  const continuous = timer.repeats === 0;
+  const hasNext = !phase.done && (continuous || phase.index < timer.intervals.length - 1 || phase.round < timer.repeats);
+  const lengthMs = timer.intervals[phase.index].seconds * 1000;
+  const progressPct = phase.done ? 100 : Math.min(100, Math.max(0, Math.round(((lengthMs - phase.remainingMs) / lengthMs) * 100)));
   return {
     phase,
-    round: `Kierros ${phase.round}/${timer.repeats}`,
+    progressPct,
+    round: continuous ? `Kierros ${phase.round}` : `Kierros ${phase.round}/${timer.repeats}`,
     time: formatClock(phase.remainingMs),
     label: intervalLabel(timer, phase.index),
     step: `(${phase.index + 1}/${timer.intervals.length})`,
@@ -748,37 +790,49 @@ function timerRunSnapshot(timer) {
 function timerRunView(timer) {
   const snap = timerRunSnapshot(timer);
   const done = snap.phase.done;
+  const isYgig = timer.kind === 'ygig';
+  const again = isYgig
+    ? `<button class="btn primary" data-action="ygigstart" data-seconds="${timer.seconds}" data-repeats="${timer.repeats}" data-key="timer-again">Aloita alusta</button>`
+    : `<button class="btn primary" data-action="timerstart" data-id="${esc(timer.id)}" data-key="timer-again">Aloita alusta</button>`;
   const body = done
     ? `<section class="card timer-card" aria-label="Ajastin valmis"><span class="eyebrow accent">${icon('check')} Valmis</span><p class="timer-label">${timer.repeats} ${timer.repeats === 1 ? 'kierros' : 'kierrosta'} tehty</p><p class="muted">${esc(timer.name)} · yhteensä ${formatLength(totalSeconds(timer))}</p></section>
-      <div class="timer-controls"><button class="btn" data-action="timerstop" data-key="timer-close">Sulje</button><button class="btn primary" data-action="timerstart" data-id="${esc(timer.id)}" data-key="timer-again">Aloita alusta</button></div>`
-    : `<section class="card timer-card" aria-label="Ajastin käynnissä"><span class="timer-round" id="trun-round">${snap.round}</span><strong class="timer-clock" id="trun-time">${snap.time}</strong><p class="timer-label"><span id="trun-label">${esc(snap.label)}</span> <span class="timer-step" id="trun-step">${snap.step}</span></p><p class="timer-next muted" id="trun-next" ${snap.next ? '' : 'hidden'}>${esc(snap.next)}</p></section>
-      <div class="timer-controls timer-run-controls"><button class="btn" data-action="timerstop" data-key="timer-stop">${icon('stop')}Lopeta</button>${timerRun.pausedAt ? `<button class="btn primary" data-action="timerresume" data-key="timer-pause">${icon('play')}Jatka</button>` : `<button class="btn primary" data-action="timerpause" data-key="timer-pause">${icon('pause')}Tauko</button>`}<button class="btn" data-action="timerskip" data-key="timer-skip">${icon('arrow')}Ohita</button></div>`;
+      <div class="timer-controls"><button class="btn" data-action="timerstop" data-key="timer-close">Sulje</button>${again}</div>`
+    : `<section class="card timer-card" aria-label="Ajastin käynnissä" data-paused="${!!timerRun.pausedAt}"${isYgig ? ` data-turn="${snap.phase.index + 1}"` : ''}><span class="timer-round" id="trun-round">${snap.round}</span><strong class="timer-clock${snap.time.length > 5 ? ' long' : ''}" id="trun-time">${snap.time}</strong><progress class="timer-progress" id="trun-progress" max="100" value="${snap.progressPct}" aria-hidden="true"></progress><p class="timer-label"><span id="trun-label">${esc(snap.label)}</span> <span class="timer-step" id="trun-step">${snap.step}</span></p><p class="timer-next muted" id="trun-next" ${snap.next ? '' : 'hidden'}>${esc(snap.next)}</p></section>
+      <div class="timer-controls timer-run-controls"><button class="btn" data-action="timerstop" data-key="timer-stop">${icon('stop')}Lopeta</button>${timerRun.pausedAt ? `<button class="btn primary" data-action="timerresume" data-key="timer-pause">${icon('play')}Jatka</button>` : `<button class="btn primary" data-action="timerpause" data-key="timer-pause">${icon('pause')}Tauko</button>`}<button class="btn" data-action="timerskip" data-key="timer-skip">${icon('arrow')}${isYgig ? 'Vaihto' : 'Ohita'}</button></div>`;
   return timerChrome('', `<div class="stat-heading"><h1 tabindex="-1">${esc(timer.name)}</h1></div>${body}`);
 }
 
 function timerView() {
   const timers = state.timers ?? [];
   if (timerRun) {
-    const timer = timers.find((t) => t.id === timerRun.id);
+    const timer = activeTimer(timerRun);
     if (timer) return timerRunView(timer);
     timerRun = null; rememberTimerRun();
   }
-  return timerDraft ? timerEditorView(timers) : timerListView(timers);
+  if (timerDraft) return timerEditorView(timers);
+  return timerTab === 'ygig' ? ygigView() : timerListView(timers);
 }
 
 function rememberTimerRun() {
   try {
-    if (timerRun) sessionStorage.setItem(TIMER_RUN_KEY, JSON.stringify({ id: timerRun.id, startedAt: timerRun.startedAt, pausedAt: timerRun.pausedAt, pausedMs: timerRun.pausedMs }));
-    else sessionStorage.removeItem(TIMER_RUN_KEY);
+    if (timerRun) {
+      const payload = timerRun.kind === 'ygig'
+        ? { kind: 'ygig', id: timerRun.id, seconds: timerRun.seconds, repeats: timerRun.repeats, startedAt: timerRun.startedAt, pausedAt: timerRun.pausedAt, pausedMs: timerRun.pausedMs }
+        : { id: timerRun.id, startedAt: timerRun.startedAt, pausedAt: timerRun.pausedAt, pausedMs: timerRun.pausedMs };
+      sessionStorage.setItem(TIMER_RUN_KEY, JSON.stringify(payload));
+    } else sessionStorage.removeItem(TIMER_RUN_KEY);
   } catch { /* The run still works until the tab closes. */ }
 }
 
 // Browsers only allow sound after a tap, so the audio context is created from the start/resume tap.
 function prepareAudio() {
-  try { audioContext ??= new (window.AudioContext || window.webkitAudioContext)(); void audioContext.resume(); } catch { audioContext = null; }
+  try {
+    if (!audioContext || audioContext.state === 'closed') audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    audioContext.resume()?.catch?.(() => {});
+  } catch { audioContext = null; }
 }
 function beep(count, { hz = count > 1 ? 1175 : 880, length = 0.22 } = {}) {
-  if (!audioContext) return;
+  if (!audioContext || audioContext.state === 'closed') return;
   try {
     const t0 = audioContext.currentTime + 0.02;
     for (let n = 0; n < count; n++) {
@@ -788,6 +842,7 @@ function beep(count, { hz = count > 1 ? 1175 : 880, length = 0.22 } = {}) {
       gain.gain.setValueAtTime(0.0001, at);
       gain.gain.exponentialRampToValueAtTime(0.4, at + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
       osc.start(at); osc.stop(at + length + 0.03);
     }
   } catch { /* Vibration and the announcement still happen. */ }
@@ -796,7 +851,7 @@ function beep(count, { hz = count > 1 ? 1175 : 880, length = 0.22 } = {}) {
 // Called every tick: updates the running timer in place and cues each interval change once.
 function paintTimer() {
   if (view !== 'timer' || !timerRun) return;
-  const timer = (state.timers ?? []).find((t) => t.id === timerRun.id);
+  const timer = activeTimer(timerRun);
   if (!timer) return;
   const snap = timerRunSnapshot(timer);
   if (snap.phase.done !== !!timerRun.done) {
@@ -808,6 +863,14 @@ function paintTimer() {
       const el = document.getElementById(id);
       if (el && el.textContent !== value) el.textContent = value;
     }
+    const clock = document.getElementById('trun-time');
+    if (clock) clock.classList.toggle('long', snap.time.length > 5);
+    const bar = document.getElementById('trun-progress');
+    if (bar && bar.value !== snap.progressPct) bar.value = snap.progressPct;
+    if (timer.kind === 'ygig') {
+      const card = document.querySelector('.timer-card');
+      if (card) card.dataset.turn = String(snap.phase.index + 1);
+    }
     const next = document.getElementById('trun-next');
     if (next) next.hidden = !snap.next;
   }
@@ -818,7 +881,8 @@ function paintTimer() {
   if (restored) return;
   if (snap.phase.done) { navigator.vibrate?.([300, 100, 300, 100, 300]); beep(3); announce(`Ajastin valmis. ${timer.repeats} kierrosta tehty.`); }
   else {
-    navigator.vibrate?.([200, 100, 200]); beep(1);
+    navigator.vibrate?.([200, 100, 200]);
+    beep(1, timer.kind === 'ygig' ? { hz: snap.phase.index === 0 ? 880 : 660 } : undefined);
     announce(`${snap.round.replace('/', ' / ')}. ${snap.label} ${snap.step.replace('/', ' / ')}, ${formatLength(timer.intervals[snap.phase.index].seconds)}.${snap.next ? ` ${snap.next}.` : ''}`);
   }
 }
@@ -1045,6 +1109,12 @@ function patchLoggedSet(ei, si) {
   const focusedKey = entry.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   entry.outerHTML = setEntry(e, ei, si, nextSi);
   if (focusedKey) document.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+  const statInput = document.querySelector(`[data-key="stat-result-${ei}-${si}"]`);
+  if (statInput && document.activeElement !== statInput) {
+    const timed = statInput.dataset.log === 'actualSeconds';
+    const nextVal = String(timed ? e.sets[si].actualSeconds ?? '' : e.sets[si].actualReps ?? '');
+    if (statInput.value !== nextVal) statInput.value = nextVal;
+  }
 }
 
 // Asked once per weighted exercise whose load meaning is unknown; without it no 1RM estimate is possible.
@@ -1402,7 +1472,7 @@ function render() {
   const rail = document.querySelector('.track-rail'), box = rail?.querySelector('.current');
   if (box) rail.scrollTop = box.offsetTop - (rail.clientHeight - box.offsetHeight) / 2;
   renderUpdateNotice();
-  tick(); syncWakeLock();
+  tick(); syncTicker(); syncWakeLock();
 }
 
 // Center within usable space, not behind the sticky header or floating timer.
@@ -1492,7 +1562,23 @@ function tick() {
     if (rleft && rleft.textContent !== text) rleft.textContent = text;
   } else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
 }
-setInterval(tick, 500);
+let tickerId = 0;
+function needsTick() {
+  if (document.visibilityState !== 'visible') return false;
+  if (hr.info.status === 'connected') return true;
+  if (view === 'timer' && timerRun && !timerRun.pausedAt && !timerRun.done) return true;
+  if (view === 'wod' && runningClock()) return true;
+  if (view === 'workout' && state.session) return true;
+  return false;
+}
+function syncTicker() {
+  if (needsTick()) {
+    if (!tickerId) tickerId = setInterval(tick, 500);
+  } else if (tickerId) {
+    clearInterval(tickerId);
+    tickerId = 0;
+  }
+}
 
 async function syncWakeLock() {
   const want = () => document.visibilityState === 'visible' && ((view === 'workout' || view === 'wod') && state.session || view === 'timer' && timerRun && !timerRun.done);
@@ -1618,13 +1704,24 @@ function commitStepInput(input, cancel = false) {
   const kind = input.dataset.stepInput, ei = +input.dataset.e, si = +input.dataset.s, value = input.value;
   if (cancel || value.trim() === input.defaultValue.trim()) { patchLoggedSet(ei, si); return; }
   const options = sessionOptions();
+  const hadPrompt = !!document.querySelector(`[data-key="sload-${ei}"]`);
   enqueueAction(() => mutate((next) => {
     const result = kind === 'weight' ? core.setSetWeight(next.session, ei, si, value) : core.setSetReps(next.session, ei, si, value);
     if (!result.ok) { logError = result.error; announce(logError); render(); return false; }
     logError = '';
     const name = next.session.exercises[ei].name;
     announce(kind === 'weight' ? `${name}, sarja ${si + 1}: ${String(result.weight).replace('.', ',')} kg. Tavoite s\u00e4ilyy ennallaan.` : `${name}, sarja ${si + 1}: ${result.reps} toteutunutta toistoa. Tavoite s\u00e4ilyy ennallaan.`);
-  }, { ...options, patch: () => patchLoggedSet(ei, si) }));
+  }, {
+    ...options,
+    patch: kind === 'weight'
+      ? () => {
+        const ex = state.session?.exercises[ei];
+        const weighted = !!ex && (String(ex.weight ?? '').trim() !== '' || ex.sets.some((set) => set.actualWeight));
+        const wantPrompt = weighted && (ex.tracking?.loadType ?? 'unknown') === 'unknown';
+        if (wantPrompt !== hadPrompt) render(); else patchLoggedSet(ei, si);
+      }
+      : () => patchLoggedSet(ei, si),
+  }));
 }
 document.addEventListener('keydown', (e) => {
   if (!e.target.dataset?.stepInput || e.isComposing || e.keyCode === 229) return;
@@ -1674,7 +1771,85 @@ const actions = {
   autobackupfolder() { return chooseAutoFolder(); },
   statistics() { readLatest(); view = 'statistics'; render(); },
   showhistory() { readLatest(); view = 'history'; render(); },
-  timer() { readLatest(); timerDraft = null; timerError = ''; view = 'timer'; render(); },
+  timer() { readLatest(); if (!timerRun) timerTab = 'intervals'; timerDraft = null; timerError = ''; view = 'timer'; render(); },
+  timertab(t) {
+    const next = t.dataset.tab;
+    if (next !== 'intervals' && next !== 'ygig') return;
+    timerTab = next;
+    render();
+    document.getElementById(`tab-${next}`)?.focus({ preventScroll: true });
+  },
+  ygigrounds(t) {
+    const n = Number(t.dataset.rounds);
+    if (!Number.isInteger(n) || n < 0 || n > TIMER_MAX_REPEATS) return;
+    ygigRepeats = n;
+    render();
+  },
+  ygigroundsstep(t) {
+    const next = Math.min(TIMER_MAX_REPEATS, Math.max(0, ygigRepeats + Number(t.dataset.delta)));
+    if (next === ygigRepeats) return;
+    ygigRepeats = next;
+    render();
+  },
+  timerrepstep(t) {
+    if (!timerDraft) return;
+    const cur = Number(String(timerDraft.repeats).trim() || NaN);
+    const base = Number.isInteger(cur) ? cur : 1;
+    timerDraft.repeats = String(Math.min(TIMER_MAX_REPEATS, Math.max(1, base + Number(t.dataset.delta))));
+    render();
+  },
+  timerquickdur(t) {
+    if (!timerDraft) return;
+    const n = +t.dataset.i, sec = Number(t.dataset.seconds);
+    const item = timerDraft.intervals[n];
+    if (!item || !Number.isInteger(sec) || sec < 1) return;
+    item.min = String(Math.floor(sec / 60) || '');
+    item.sec = String(sec % 60 || '');
+    render();
+    announce(`Intervalli ${n + 1}: ${formatLength(sec)}.`);
+  },
+  timerintup(t) {
+    if (!timerDraft) return;
+    const n = +t.dataset.i;
+    if (n <= 0 || n >= timerDraft.intervals.length) return;
+    [timerDraft.intervals[n - 1], timerDraft.intervals[n]] = [timerDraft.intervals[n], timerDraft.intervals[n - 1]];
+    render();
+    document.querySelector(`[data-key="tup-${n - 1}"]`)?.focus({ preventScroll: true });
+    announce(`Intervalli siirretty paikalle ${n}.`);
+  },
+  timerintdown(t) {
+    if (!timerDraft) return;
+    const n = +t.dataset.i;
+    if (n < 0 || n >= timerDraft.intervals.length - 1) return;
+    [timerDraft.intervals[n], timerDraft.intervals[n + 1]] = [timerDraft.intervals[n + 1], timerDraft.intervals[n]];
+    render();
+    document.querySelector(`[data-key="tdown-${n + 1}"]`)?.focus({ preventScroll: true });
+    announce(`Intervalli siirretty paikalle ${n + 2}.`);
+  },
+  timerintdup(t) {
+    if (!timerDraft || timerDraft.intervals.length >= TIMER_MAX_INTERVALS) return;
+    const n = +t.dataset.i, src = timerDraft.intervals[n];
+    if (!src) return;
+    const copy = newInterval(src.label, 0);
+    copy.min = src.min; copy.sec = src.sec;
+    timerDraft.intervals.splice(n + 1, 0, copy);
+    render();
+    document.querySelector(`[data-key="tl-${n + 1}"]`)?.focus({ preventScroll: true });
+    announce(`Intervalli ${n + 1} monistettu.`);
+  },
+  async ygigstart(t) {
+    readLatest();
+    const other = runningClock();
+    if (other && !await askConfirm(`Kello on käynnissä: ${wodTitle(other)}. Lopetetaanko se?`, 'Lopeta ja aloita')) return;
+    if (other) await mutate((next) => { const w = next.session?.wods?.find((x) => x.id === other.id); if (w?.clock && !w.clock.endedAt) stopClock(w, Date.now()); }, sessionOptions());
+    const seconds = Number(t.dataset.seconds), repeats = Number(t.dataset.repeats ?? ygigRepeats);
+    const timer = ygigTimer(seconds, repeats);
+    prepareAudio();
+    timerTab = 'ygig';
+    timerRun = { kind: 'ygig', id: timer.id, seconds: timer.seconds, repeats: timer.repeats, startedAt: Date.now(), pausedAt: null, pausedMs: 0, done: false };
+    timerCue = ''; rememberTimerRun();
+    render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
+  },
   timernew() {
     timerDraft = { id: null, name: '', repeats: '1', intervals: [newInterval()] }; timerError = '';
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
@@ -1748,10 +1923,13 @@ const actions = {
     render();
     if (ok) { announce(`Sarja ${timer.name} poistettu.`); document.querySelector('[data-key="timernew"]')?.focus({ preventScroll: true }); }
   },
-  timerstart(t) {
+  async timerstart(t) {
     readLatest();
     const timer = (state.timers ?? []).find((x) => x.id === t.dataset.id);
     if (!timer) { render(); announce('Sarjaa ei löytynyt. Näkymä on päivitetty.'); return; }
+    const other = runningClock();
+    if (other && !await askConfirm(`Kello on käynnissä: ${wodTitle(other)}. Lopetetaanko se?`, 'Lopeta ja aloita')) return;
+    if (other) await mutate((next) => { const w = next.session?.wods?.find((x) => x.id === other.id); if (w?.clock && !w.clock.endedAt) stopClock(w, Date.now()); }, sessionOptions());
     prepareAudio();
     timerRun = { id: timer.id, startedAt: Date.now(), pausedAt: null, pausedMs: 0, done: false };
     timerCue = ''; rememberTimerRun();
@@ -1764,10 +1942,10 @@ const actions = {
   timerresume() {
     if (!timerRun?.pausedAt) return;
     prepareAudio();
-    timerRun.pausedMs += Date.now() - timerRun.pausedAt; timerRun.pausedAt = null; rememberTimerRun(); render(); announce('Ajastin jatkuu.');
+    timerRun.pausedMs += Math.max(0, Date.now() - timerRun.pausedAt); timerRun.pausedAt = null; rememberTimerRun(); render(); announce('Ajastin jatkuu.');
   },
   timerskip() {
-    const timer = timerRun && (state.timers ?? []).find((x) => x.id === timerRun.id);
+    const timer = activeTimer();
     if (!timer) return;
     const phase = phaseAt(timer, runElapsed(timerRun, Date.now()));
     if (phase.done) return;
@@ -1973,22 +2151,31 @@ const actions = {
     if (ok && advance && storageOk && interaction === scrollInteraction) scheduleExerciseScroll(advance.sessionId, advance.index);
   },
   async adjustreps(t) {
+    const ei = +t.dataset.e, si = +t.dataset.s;
     await mutate((next) => {
-      const ei = +t.dataset.e, si = +t.dataset.s;
       const result = core.adjustSetReps(next.session, ei, si, +t.dataset.delta);
       if (!result.ok) { logError = result.error; announce(logError); render(); return false; }
       logError = '';
       announce(`${next.session.exercises[ei].name}, sarja ${si + 1}: ${result.reps} toteutunutta toistoa. Tavoite säilyy ennallaan.`);
-    }, sessionOptions());
+    }, { ...sessionOptions(), patch: () => patchLoggedSet(ei, si) });
   },
   async adjustweight(t) {
+    const ei = +t.dataset.e, si = +t.dataset.s;
+    const hadPrompt = !!document.querySelector(`[data-key="sload-${ei}"]`);
     await mutate((next) => {
-      const ei = +t.dataset.e, si = +t.dataset.s;
       const result = core.adjustSetWeight(next.session, ei, si, +t.dataset.delta);
       if (!result.ok) { logError = result.error; announce(logError); render(); return false; }
       logError = '';
       announce(`${next.session.exercises[ei].name}, sarja ${si + 1}: ${String(result.weight).replace('.', ',')} kg. Tavoite säilyy ennallaan.`);
-    }, sessionOptions());
+    }, {
+      ...sessionOptions(),
+      patch: () => {
+        const ex = state.session?.exercises[ei];
+        const weighted = !!ex && (String(ex.weight ?? '').trim() !== '' || ex.sets.some((set) => set.actualWeight));
+        const wantPrompt = weighted && (ex.tracking?.loadType ?? 'unknown') === 'unknown';
+        if (wantPrompt !== hadPrompt) render(); else patchLoggedSet(ei, si);
+      },
+    });
   },
   async exrir(t) {
     const ei = +t.dataset.e, value = t.dataset.value;
@@ -2632,6 +2819,19 @@ document.addEventListener('pointerup', (e) => { if (routineDrag?.pointerId === e
 document.addEventListener('pointercancel', (e) => { if (routineDrag?.pointerId === e.pointerId) stopRoutineDrag(false); });
 window.addEventListener('blur', () => { if (routineDrag) stopRoutineDrag(false); });
 document.addEventListener('keydown', (e) => {
+  const tab = e.target.closest?.('.timer-tab');
+  if (tab) {
+    const order = ['intervals', 'ygig'];
+    const i = order.indexOf(tab.dataset.tab);
+    const next = { ArrowLeft: order[(i - 1 + order.length) % order.length], ArrowRight: order[(i + 1) % order.length], Home: order[0], End: order[order.length - 1] }[e.key];
+    if (next) {
+      e.preventDefault();
+      timerTab = next;
+      render();
+      document.getElementById(`tab-${next}`)?.focus({ preventScroll: true });
+    }
+    return;
+  }
   if (e.key === 'Escape' && routineDrag) { e.preventDefault(); stopRoutineDrag(false); return; }
   const grip = e.target.closest?.('.routine-grip');
   if (!grip || routineDrag) return;
@@ -2662,9 +2862,18 @@ document.addEventListener('input', (e) => {
     const field = t.dataset.tf;
     if (['name', 'repeats'].includes(field)) timerDraft[field] = t.value;
     else if (['label', 'min', 'sec'].includes(field) && timerDraft.intervals[+t.dataset.ti]) {
-      timerDraft.intervals[+t.dataset.ti][field] = t.value;
+      const n = +t.dataset.ti;
+      timerDraft.intervals[n][field] = t.value;
       if (field === 'label') t.closest('fieldset')?.querySelector('[data-action="timerdefault"]')?.toggleAttribute('hidden', !presetKind(t.value));
+      else {
+        const curSec = intervalTotalSeconds(timerDraft.intervals[n]);
+        for (const chip of t.closest('fieldset')?.querySelectorAll('.timer-dur-chip') ?? []) {
+          chip.setAttribute('aria-pressed', String(Number(chip.dataset.seconds) === curSec));
+        }
+      }
     }
+    const summary = document.getElementById('timer-draft-summary');
+    if (summary) summary.textContent = draftSummary(timerDraft);
     return;
   }
   if (t.dataset.tracking && draft && t.type !== 'radio') {
@@ -2926,7 +3135,7 @@ document.addEventListener('visibilitychange', () => {
     readLatest(); if (view !== 'edit') render();
     updateDismissed = false; syncUpdateState(); void checkForUpdates();
   }
-  tick(); syncWakeLock();
+  tick(); syncTicker(); syncWakeLock();
 });
 window.addEventListener('pageshow', (e) => { if (e.persisted) { readLatest(); updateDismissed = false; render(); void checkForUpdates(); } });
 for (const event of ['online', 'offline']) window.addEventListener(event, () => {

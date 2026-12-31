@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../core.js';
-import { defaultTimerName, sanitizeTimers, buildTimer, phaseAt, runElapsed, sanitizeRun, totalSeconds, formatClock, formatLength, draftFrom, newInterval, presetKind, presetSeconds, sanitizeDefaults, intervalSeconds, TIMER_PRESETS } from '../timer.js';
+import { defaultTimerName, sanitizeTimers, buildTimer, phaseAt, runElapsed, sanitizeRun, totalSeconds, formatClock, formatLength, draftFrom, newInterval, presetKind, presetSeconds, sanitizeDefaults, intervalSeconds, draftSummary, TIMER_PRESETS, YGIG_PRESETS, ygigTimer } from '../timer.js';
 
 const seq = (over = {}) => ({ id: 'a', name: 'Intervallit', repeats: 3, intervals: [{ id: 'i1', label: 'Juoksu', seconds: 60 }, { id: 'i2', label: 'Kävely', seconds: 30 }], ...over });
 const draft = (over = {}) => ({ id: null, name: '', repeats: '2', intervals: [{ id: 'x', label: 'Juoksu', min: '1', sec: '' }], ...over });
@@ -172,5 +172,69 @@ test('a stored timer exercise is ignored and never added to a saved sequence', (
   const legacy = sanitizeTimers([{ ...base, workout: { name: 'Kahvakuulaheitto', weight: '20', reps: 10 } }])[0];
   assert.equal(legacy.workout, undefined);
   assert.deepEqual(buildTimer(draftFrom(legacy), []).timer, base);
+});
+
+test('YGIG presets cover the exact 14 requested intervals', () => {
+  assert.deepEqual(
+    YGIG_PRESETS.map((p) => [p.seconds, p.label]),
+    [
+      [30, '30 s'],
+      [45, '45 s'],
+      [60, '60 s'],
+      [90, '90 s'],
+      [120, '120 s'],
+      [180, '3 min'],
+      [300, '5 min'],
+      [420, '7 min'],
+      [600, '10 min'],
+      [900, '15 min'],
+      [1200, '20 min'],
+      [1800, '30 min'],
+      [2700, '45 min'],
+      [3600, '60 min'],
+    ],
+  );
+});
+
+test('ygigTimer builds alternating two-turn timers and continuous phaseAt never finishes', () => {
+  const cont = ygigTimer(60, 0);
+  assert.equal(cont.kind, 'ygig');
+  assert.equal(cont.name, 'YGIG 60 s');
+  assert.equal(cont.repeats, 0);
+  assert.equal(totalSeconds(cont), 0);
+  assert.deepEqual(cont.intervals.map((i) => [i.label, i.seconds]), [['Vuoro 1', 60], ['Vuoro 2', 60]]);
+  assert.deepEqual(phaseAt(cont, 0), { done: false, round: 1, index: 0, remainingMs: 60000 });
+  assert.deepEqual(phaseAt(cont, 60000), { done: false, round: 1, index: 1, remainingMs: 60000 });
+  assert.deepEqual(phaseAt(cont, 120000), { done: false, round: 2, index: 0, remainingMs: 60000 });
+  assert.deepEqual(phaseAt(cont, 600000), { done: false, round: 6, index: 0, remainingMs: 60000 });
+
+  const finite = ygigTimer(30, 2);
+  assert.equal(totalSeconds(finite), 120);
+  assert.deepEqual(phaseAt(finite, 119000), { done: false, round: 2, index: 1, remainingMs: 1000 });
+  assert.deepEqual(phaseAt(finite, 120000), { done: true, round: 2, index: 1, remainingMs: 0 });
+});
+
+test('sanitizeRun validates YGIG runs and rejects invalid seconds or repeats', () => {
+  assert.deepEqual(
+    sanitizeRun({ kind: 'ygig', id: 'ygig-60-0', seconds: 60, repeats: 0, startedAt: 100, pausedAt: null, pausedMs: 0 }, []),
+    { kind: 'ygig', id: 'ygig-60-0', seconds: 60, repeats: 0, startedAt: 100, pausedAt: null, pausedMs: 0 },
+  );
+  assert.deepEqual(
+    sanitizeRun({ kind: 'ygig', seconds: 90, repeats: 5, startedAt: 100, pausedAt: 200, pausedMs: 10 }, []),
+    { kind: 'ygig', id: 'ygig-90-5', seconds: 90, repeats: 5, startedAt: 100, pausedAt: 200, pausedMs: 10 },
+  );
+  assert.equal(sanitizeRun({ kind: 'ygig', seconds: 0, repeats: 0, startedAt: 100, pausedAt: null, pausedMs: 0 }, []), null);
+  assert.equal(sanitizeRun({ kind: 'ygig', seconds: 60, repeats: -1, startedAt: 100, pausedAt: null, pausedMs: 0 }, []), null);
+  assert.equal(sanitizeRun({ kind: 'ygig', seconds: 60, repeats: 100, startedAt: 100, pausedAt: null, pausedMs: 0 }, []), null);
+  assert.equal(sanitizeRun({ kind: 'ygig', seconds: '60', repeats: 0, startedAt: 100, pausedAt: null, pausedMs: 0 }, []), null);
+});
+
+test('draftSummary formats live totals and reports invalid durations or repeats', () => {
+  assert.equal(
+    draftSummary({ repeats: '2', intervals: [{ label: 'Työ', min: '', sec: '30' }, { label: 'Lepo', min: '', sec: '15' }] }),
+    '2 intervallia · 2 kierrosta · yhteensä 1 min 30 s',
+  );
+  assert.match(draftSummary({ repeats: '1', intervals: [{ label: '', min: '', sec: '' }] }), /tarkista kesto/);
+  assert.match(draftSummary({ repeats: '0', intervals: [{ label: '', min: '', sec: '30' }] }), /kierrosten määrä/);
 });
 
