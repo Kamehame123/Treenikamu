@@ -400,10 +400,10 @@ try {
 
         await run('automatic revision and persistent undo work fully offline', async (page, context) => {
           await page.goto(url);
-          await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+          await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated', null, { timeout: 15000 });
           await page.evaluate((state) => localStorage.setItem('gym-tracker-v1', JSON.stringify(state)), fixture({ autoProgress: true, complete: true }));
           await page.reload();
-          await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+          await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15000 });
           assert.equal(await page.evaluate(async () => !!await caches.match('./progression.js')), true);
           await context.setOffline(true);
           await page.reload();

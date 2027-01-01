@@ -1,4 +1,7 @@
 [
+  { "version": 99, "date": "2027-01-01", "changes": [
+    "Vakautta ja käytettävyyttä on parannettu: ajastinsarjan muokkaus kysyy vahvistuksen ennen tallentamattomien muutosten hylkäämistä, kierrosten −/+ -painikkeet päivittyvät heti numeroita kirjoitettaessa, YGIG muistaa kierrosmäärän sivun uudelleenlatauksen jälkeen, avoimet valikot sulkeutuvat Esc-näppäimellä ja ulkopuolelle napauttamalla, näppäimistökohdistus säilyy liikkeiden järjestystä muuttaessa ja peruutettujen vahvistusdialogien jälkeen, käynnissä oleva WOD-kello pysyy ajan tasalla kaikissa näkymissä, ja offline-päivitysten käyttöönotto on entistä luotettavampaa. Tallennetut treenit ja historia säilyvät."
+  ] },
   { "version": 98, "date": "2027-01-01", "changes": [
     "Ajastin-näkymään on lisätty YGIG-välilehti (You Go, I Go) 14 pikavalinnalla (30 s – 60 min) ja kierrosmäärän säädöllä, joko jatkuvana tai rajattuna. Intervalliajastimen muokkaukseen on lisätty kierrosten −/+ -painikkeet, pikakestot, intervallien siirto ja monistus sekä kokonaiskeston live-yhteenveto. Käynnissä olevassa ajastimessa on edistymispalkki, ja sovelluksen suorituskykyä sekä vakautta on parannettu. Tallennetut treenit ja historia säilyvät."
   ] },

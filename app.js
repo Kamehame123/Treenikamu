@@ -68,6 +68,9 @@ function announce(text) {
 // Native confirm() titles the dialog with the page origin (the GitHub Pages host), so ask in-app instead.
 function askConfirm(message, accept = 'Vahvista') {
   return new Promise((resolve) => {
+    const previous = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : (actionAnchor ? document.querySelector(`[data-key="${CSS.escape(actionAnchor)}"]`) : null);
     const dialog = document.createElement('dialog');
     dialog.className = 'confirm';
     dialog.setAttribute('role', 'alertdialog');
@@ -75,7 +78,12 @@ function askConfirm(message, accept = 'Vahvista') {
     dialog.setAttribute('aria-describedby', 'confirm-text');
     dialog.innerHTML = `<h2 id="confirm-title">Treenipäiväkirja</h2><p id="confirm-text">${esc(message)}</p><div class="confirm-actions"><button class="btn" value="cancel" autofocus>Peruuta</button><button class="btn primary" value="ok">${esc(accept)}</button></div>`;
     dialog.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) dialog.close(b.value); });
-    dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'ok'); });
+    dialog.addEventListener('close', () => {
+      const accepted = dialog.returnValue === 'ok';
+      dialog.remove();
+      if (!accepted && previous?.isConnected && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
+      resolve(accepted);
+    });
     document.body.append(dialog);
     dialog.showModal();
   });
@@ -135,7 +143,7 @@ let backupOpen = false;
 const statisticsFilters = { range: '12w', from: localDateKey(shiftDays(Date.now(), -83)), to: localDateKey(Date.now()), routineId: '', exerciseKey: '', page: 0 };
 // Interval timer editor draft and cue state: in memory only. null cue = a restored run, which must not beep on reload.
 let timerTab = timerRun?.kind === 'ygig' ? 'ygig' : 'intervals';
-let ygigRepeats = 0;
+let ygigRepeats = timerRun?.kind === 'ygig' ? timerRun.repeats : 0;
 let timerDraft = null;
 let timerError = '';
 let timerCue = null;
@@ -561,13 +569,14 @@ async function registerUpdates() {
     });
     registration.addEventListener('updatefound', () => watch(registration.installing));
     watch(registration.installing);
-    refresh();
-    // Reloading is how iOS Chrome users "refresh"; apply an update that was already downloaded.
-    if (registration.waiting && navigator.serviceWorker.controller && claimAutoUpdate()) void installUpdate({ auto: true });
+    const autoUpdating = !!registration.waiting && !!navigator.serviceWorker.controller && claimAutoUpdate();
+    if (autoUpdating) void installUpdate({ auto: true });
+    else refresh();
     navigator.serviceWorker.ready.then(() => {
       offlineReady = true;
       const status = document.getElementById('connection');
       if (status) status.textContent = connectionText();
+      if (autoUpdating) return;
       askWorker(navigator.serviceWorker.controller || registration.active).then((info) => {
         if (!info?.version) return;
         buildNumber = String(info.version);
@@ -575,7 +584,7 @@ async function registerUpdates() {
         if (el) el.textContent = `Versio ${buildNumber}`;
       });
     });
-    await checkForUpdates();
+    if (!autoUpdating) await checkForUpdates();
   } catch {
     updateFailed('Päivityspalvelua ei voitu käynnistää. Nykyisiä tietoja ei muutettu. Tarkista verkkoyhteys ja selaimen sivusto-oikeudet, ja yritä uudelleen.');
   }
@@ -1563,11 +1572,12 @@ function tick() {
   } else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
 }
 let tickerId = 0;
+const hasActiveClock = (s = state.session) => !!s?.wods?.some((w) => w.clock && !w.clock.endedAt && w.clock.pausedAt === null);
 function needsTick() {
   if (document.visibilityState !== 'visible') return false;
   if (hr.info.status === 'connected') return true;
   if (view === 'timer' && timerRun && !timerRun.pausedAt && !timerRun.done) return true;
-  if (view === 'wod' && runningClock()) return true;
+  if (hasActiveClock()) return true;
   if (view === 'workout' && state.session) return true;
   return false;
 }
@@ -1613,8 +1623,12 @@ function openDraft(r, isNew) {
 function swap(i, direction) {
   const target = i + direction;
   if (target < 0 || target >= draft.exercises.length) return;
+  const id = draft.exercises[i].id;
   [draft.exercises[i], draft.exercises[target]] = [draft.exercises[target], draft.exercises[i]];
-  rememberDraft(); render(); announce(`Liike siirretty kohtaan ${target + 1}.`);
+  rememberDraft(); render();
+  const pressed = document.querySelector(`[data-key="${CSS.escape(`${direction < 0 ? 'up' : 'down'}-${id}`)}"]`);
+  if (pressed?.disabled) document.querySelector(`[data-key="${CSS.escape(`${direction < 0 ? 'down' : 'up'}-${id}`)}"]`)?.focus({ preventScroll: true });
+  announce(`Liike siirretty kohtaan ${target + 1}.`);
 }
 function moveMovement(t, direction) {
   const w = draft?.wods?.[+t.dataset.w], i = +t.dataset.m, target = i + direction;
@@ -1751,6 +1765,11 @@ async function shareBackup(text) {
 }
 
 // Työ / Lepo quick-add: a named interval with the saved (or factory) duration for that kind.
+const timerDraftSnapshot = (d) => JSON.stringify({
+  name: d.name,
+  repeats: d.repeats,
+  intervals: d.intervals.map((i) => [i.label, i.min, i.sec]),
+});
 function addPresetInterval(kind) {
   if (!timerDraft || timerDraft.intervals.length >= TIMER_MAX_INTERVALS) return;
   const { label } = TIMER_PRESETS[kind], seconds = presetSeconds(state.timerDefaults, kind);
@@ -1814,7 +1833,8 @@ const actions = {
     if (n <= 0 || n >= timerDraft.intervals.length) return;
     [timerDraft.intervals[n - 1], timerDraft.intervals[n]] = [timerDraft.intervals[n], timerDraft.intervals[n - 1]];
     render();
-    document.querySelector(`[data-key="tup-${n - 1}"]`)?.focus({ preventScroll: true });
+    const pressed = document.querySelector(`[data-key="tup-${n - 1}"]`);
+    (pressed && !pressed.disabled ? pressed : document.querySelector(`[data-key="tdown-${n - 1}"]`))?.focus({ preventScroll: true });
     announce(`Intervalli siirretty paikalle ${n}.`);
   },
   timerintdown(t) {
@@ -1823,7 +1843,8 @@ const actions = {
     if (n < 0 || n >= timerDraft.intervals.length - 1) return;
     [timerDraft.intervals[n], timerDraft.intervals[n + 1]] = [timerDraft.intervals[n + 1], timerDraft.intervals[n]];
     render();
-    document.querySelector(`[data-key="tdown-${n + 1}"]`)?.focus({ preventScroll: true });
+    const pressed = document.querySelector(`[data-key="tdown-${n + 1}"]`);
+    (pressed && !pressed.disabled ? pressed : document.querySelector(`[data-key="tup-${n + 1}"]`))?.focus({ preventScroll: true });
     announce(`Intervalli siirretty paikalle ${n + 2}.`);
   },
   timerintdup(t) {
@@ -1851,14 +1872,18 @@ const actions = {
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   timernew() {
-    timerDraft = { id: null, name: '', repeats: '1', intervals: [newInterval()] }; timerError = '';
+    timerDraft = { id: null, name: '', repeats: '1', intervals: [newInterval()] };
+    timerDraft.initial = timerDraftSnapshot(timerDraft);
+    timerError = '';
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   timeredit(t) {
     readLatest();
     const timer = (state.timers ?? []).find((x) => x.id === t.dataset.id);
     if (!timer) { render(); announce('Sarjaa ei löytynyt. Näkymä on päivitetty.'); return; }
-    timerDraft = draftFrom(timer); timerError = '';
+    timerDraft = draftFrom(timer);
+    timerDraft.initial = timerDraftSnapshot(timerDraft);
+    timerError = '';
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   timeraddint() {
@@ -1889,7 +1914,8 @@ const actions = {
     document.querySelector('[data-key="timer-add"]')?.focus({ preventScroll: true });
     announce('Intervalli poistettu.');
   },
-  timercancel() {
+  async timercancel() {
+    if (timerDraft && timerDraftSnapshot(timerDraft) !== timerDraft.initial && !await askConfirm('Hylätäänkö ajastinsarjan tallentamattomat muutokset?', 'Hylkää')) return;
     timerDraft = null; timerError = ''; render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   async timersave() {
@@ -2108,6 +2134,7 @@ const actions = {
   },
   async home() {
     if (timerRun && !timerRun.done && !await askConfirm('Pysäytetäänkö ajastin?', 'Pysäytä')) return;
+    if (timerDraft && timerDraftSnapshot(timerDraft) !== timerDraft.initial && !await askConfirm('Hylätäänkö ajastinsarjan tallentamattomat muutokset?', 'Hylkää')) return;
     timerRun = null; timerDraft = null; timerError = ''; rememberTimerRun();
     if (draft && draftSnapshot(draft) !== draft.initial && !await askConfirm('Hylätäänkö harjoituksen tallentamattomat muutokset?', 'Hylkää')) return;
     clearDraft(); view = 'home'; render();
@@ -2717,6 +2744,9 @@ function enqueueAction(work) {
   });
 }
 document.addEventListener('click', (e) => {
+  for (const openMenu of document.querySelectorAll('details.choice-menu[open]')) {
+    if (!openMenu.contains(e.target)) openMenu.open = false;
+  }
   const t = e.target.closest('[data-action]');
   if (!t || t.disabled || !Object.hasOwn(actions, t.dataset.action) || t.tagName === 'INPUT') return;
   e.preventDefault();
@@ -2832,6 +2862,15 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.key === 'Escape') {
+    const openMenu = e.target.closest?.('details.choice-menu[open]');
+    if (openMenu) {
+      e.preventDefault();
+      openMenu.open = false;
+      openMenu.querySelector('summary')?.focus({ preventScroll: true });
+      return;
+    }
+  }
   if (e.key === 'Escape' && routineDrag) { e.preventDefault(); stopRoutineDrag(false); return; }
   const grip = e.target.closest?.('.routine-grip');
   if (!grip || routineDrag) return;
@@ -2861,6 +2900,13 @@ document.addEventListener('input', (e) => {
   if (t.dataset.tf && timerDraft) {
     const field = t.dataset.tf;
     if (['name', 'repeats'].includes(field)) timerDraft[field] = t.value;
+    if (field === 'repeats') {
+      const repVal = Number(String(timerDraft.repeats).trim() || NaN);
+      const minus = document.querySelector('[data-key="tf-rep-minus"]');
+      const plus = document.querySelector('[data-key="tf-rep-plus"]');
+      if (minus) minus.disabled = Number.isInteger(repVal) && repVal <= 1;
+      if (plus) plus.disabled = Number.isInteger(repVal) && repVal >= TIMER_MAX_REPEATS;
+    }
     else if (['label', 'min', 'sec'].includes(field) && timerDraft.intervals[+t.dataset.ti]) {
       const n = +t.dataset.ti;
       timerDraft.intervals[n][field] = t.value;
@@ -3133,14 +3179,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (autoBackupDue()) scheduleAutoBackup(1500);
     readLatest(); if (view !== 'edit') render();
-    updateDismissed = false; syncUpdateState(); void checkForUpdates();
+    updateDismissed = false; syncUpdateState(); void (updateRegistration ? checkForUpdates() : registerUpdates());
   }
   tick(); syncTicker(); syncWakeLock();
 });
-window.addEventListener('pageshow', (e) => { if (e.persisted) { readLatest(); updateDismissed = false; render(); void checkForUpdates(); } });
+window.addEventListener('pageshow', (e) => { if (e.persisted) { readLatest(); updateDismissed = false; render(); void (updateRegistration ? checkForUpdates() : registerUpdates()); } });
 for (const event of ['online', 'offline']) window.addEventListener(event, () => {
   const status = document.getElementById('connection'); if (status) status.textContent = connectionText();
-  if (event === 'online') { updateDismissed = false; renderUpdateNotice(); void checkForUpdates(); }
+  if (event === 'online') { updateDismissed = false; renderUpdateNotice(); void (updateRegistration ? checkForUpdates() : registerUpdates()); }
 });
 if ('serviceWorker' in navigator) {
   let previousController = navigator.serviceWorker.controller;

@@ -122,6 +122,34 @@ try {
           assert.equal(await p.locator('[data-f="rname"]').inputValue(), 'Kirjastotesti');
           assert.equal(await p.locator('[data-f="name"]').count(), 1);
         });
+        await run('choice menus dismiss on Escape and outside click, and editor reorder keeps focus', async (p) => {
+          await open(p);
+          const catMenu = p.locator('#library-category');
+          const eqMenu = p.locator('#library-equipment');
+          await tap(catMenu.locator('summary'));
+          assert.equal(await catMenu.evaluate((el) => el.open), true);
+          await p.keyboard.press('Escape');
+          assert.equal(await catMenu.evaluate((el) => el.open), false);
+          assert.equal(await p.evaluate(() => document.activeElement?.dataset?.key), 'library-category');
+          // Opening a second menu closes the first.
+          await tap(catMenu.locator('summary'));
+          assert.equal(await catMenu.evaluate((el) => el.open), true);
+          await tap(eqMenu.locator('summary'));
+          assert.equal(await catMenu.evaluate((el) => el.open), false);
+          assert.equal(await eqMenu.evaluate((el) => el.open), true);
+          // Clicking outside closes the open menu.
+          await p.locator('h1').click();
+          assert.equal(await eqMenu.evaluate((el) => el.open), false);
+          // Workout editor reorder boundary keeps focus on the opposite arrow button.
+          await tap(button(p, 'Takaisin harjoitukseen'));
+          await p.locator('[data-f="name"]').first().fill('Kyykky');
+          await tap(button(p, 'Lisää liike'));
+          await tap(p.locator('.exercise-choice').first());
+          const secondUp = p.locator('[data-action="up"]').nth(1);
+          const moveId = (await secondUp.getAttribute('data-key')).slice(3);
+          await tap(secondUp);
+          assert.equal(await p.evaluate(() => document.activeElement?.dataset?.key), `down-${moveId}`);
+        });
       });
     } finally { await browser.close(); }
   }

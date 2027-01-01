@@ -400,6 +400,44 @@ try {
           assert.equal(await page.locator('#trun-progress').count(), 1);
           await tapConfirm(button(page, 'Lopeta'));
         });
+
+        await run('timer editor guards unsaved changes, syncs repeat steppers, preserves focus and YGIG rounds', async (page) => {
+          await openTimer(page);
+          await tap(page.locator('[data-key="timernew"]'));
+          // Unmodified draft exits immediately without confirmation.
+          await tap(page.locator('[data-key="timer-cancel"]'));
+          await page.locator('[data-key="timernew"]').waitFor();
+          // Live repeat stepper sync when typing directly.
+          await tap(page.locator('[data-key="timernew"]'));
+          assert.equal(await page.locator('[data-key="tf-rep-minus"]').isDisabled(), true);
+          await page.locator('[data-key="tf-repeats"]').fill('5');
+          assert.equal(await page.locator('[data-key="tf-rep-minus"]').isDisabled(), false);
+          assert.equal(await page.locator('[data-key="tf-rep-plus"]').isDisabled(), false);
+          await page.locator('[data-key="tf-repeats"]').fill('99');
+          assert.equal(await page.locator('[data-key="tf-rep-plus"]').isDisabled(), true);
+          // Reorder boundary keeps focus on the moved interval.
+          await tap(page.locator('[data-key="timer-add"]'));
+          await page.locator('[data-key="tup-1"]').click();
+          assert.equal(await page.evaluate(() => document.activeElement?.dataset?.key), 'tdown-0');
+          await page.locator('[data-key="tdown-0"]').click();
+          assert.equal(await page.evaluate(() => document.activeElement?.dataset?.key), 'tup-1');
+          // Modified draft prompts before discarding.
+          await tapConfirm(page.locator('[data-key="timer-cancel"]'), false);
+          assert.equal(await page.locator('[data-key="tf-repeats"]').inputValue(), '99');
+          await tapConfirm(page.locator('[data-key="timer-cancel"]'));
+          await page.locator('[data-key="timernew"]').waitFor();
+          // YGIG finite rounds persist across reload and stop restores focus on cancel.
+          await tap(page.locator('#tab-ygig'));
+          await tap(page.locator('[data-key="ygig-r-plus"]'));
+          await tap(page.locator('[data-key="ygig-r-plus"]'));
+          await tap(page.locator('[data-key="ygig-60"]'));
+          await tapConfirm(button(page, 'Lopeta'), false);
+          assert.equal(await page.evaluate(() => document.activeElement?.dataset?.key), 'timer-stop');
+          await page.reload();
+          await page.getByRole('heading', { name: 'YGIG 60 s', exact: true }).waitFor();
+          await tapConfirm(button(page, 'Lopeta'));
+          assert.match(await text(page, 'ygig-rounds-status'), /2 kierrosta/);
+        });
       });
     } finally { await browser.close(); }
   }

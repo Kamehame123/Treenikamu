@@ -109,7 +109,11 @@ try {
           seeded.timers = [buildTimer({ id: null, name: 'Sarja 1', repeats: '2', intervals: [{ id: 'a', label: 'Juoksu', min: '1', sec: '' }, { id: 'b', label: 'Kävely', min: '', sec: '30' }] }, []).timer];
           const page = await seed(context, { appearance: 'aurora', state: seeded });
           const check = async (label) => {
-            await page.waitForTimeout(350);
+            await page.evaluate(() => Promise.all(
+              document.getAnimations()
+                .filter((a) => a.effect?.getTiming?.().iterations !== Infinity)
+                .map((a) => a.finished.catch(() => {})),
+            ));
             // label-content-name-mismatch: the Kevennetty/Super start buttons (data-mode) carry an aria-label
             // that omits their visible text; the same finding exists in Dark and is outside this task.
             const violations = (await new AxeBuilder({ page }).disableRules(['label-content-name-mismatch']).analyze()).violations;
