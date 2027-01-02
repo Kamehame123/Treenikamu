@@ -1260,6 +1260,54 @@ try {
             }).map((e) => e.outerHTML.slice(0, 100))), []);
           }
         }, { bypassCSP: true });
+
+        await run('history and records search filter live across paged workouts and stay accessible at 320px', async (p) => {
+          const state = core.defaultState();
+          const base = Date.now() - 20 * 86400000;
+          state.history = Array.from({ length: 14 }, (_, i) => ({
+            id: `hist-${i}`,
+            name: i === 12 ? 'Jalkapäivä erikois' : `Treeni ${i + 1}`,
+            routineId: state.routines[0].id,
+            startedAt: base + i * 86400000,
+            endedAt: base + i * 86400000 + 3600000,
+            setsDone: 1,
+            setsTotal: 1,
+            exercises: [{
+              id: `e-${i}`,
+              name: i === 12 ? 'Maastaveto' : 'Penkkipunnerrus',
+              reps: '5',
+              weight: i === 12 ? '120 kg' : `${60 + i} kg`,
+              sets: [{ done: true, actualReps: '5' }],
+            }],
+          })).reverse();
+          await p.setViewportSize({ width: 320, height: 640 });
+          await p.goto(url);
+          await p.evaluate((s) => localStorage.setItem('gym-tracker-v1', JSON.stringify(s)), state);
+          await p.reload();
+          // History search finds older entries beyond the 10-item page without losing focus.
+          await tap(button(p, 'Historia'));
+          assert.equal(await p.locator('.history-list > li').count(), 10);
+          await p.locator('#history-search').fill('maastaveto');
+          assert.equal(await p.locator('.history-list > li').count(), 1);
+          assert.match(await p.locator('.history-list > li h2').innerText(), /Jalkapäivä erikois/);
+          assert.equal(await p.evaluate(() => document.activeElement?.id), 'history-search');
+          await tap(p.locator('[data-key="clearhistorysearch"]'));
+          assert.equal(await p.locator('.history-list > li').count(), 10);
+          // Records search filters lifts live and clears cleanly, passing axe & overflow in Dark & Aurora.
+          await tap(button(p, 'Harjoituksiin'));
+          await tap(button(p, 'Ennätykset'));
+          await p.locator('#records-search').fill('maastaveto');
+          assert.equal(await p.locator('.record-row').count(), 1);
+          assert.match(await p.locator('.record-row').innerText(), /120 kg/);
+          for (const theme of ['dark', 'aurora']) {
+            await p.evaluate((t) => window.TrackerAppearance?.set(t), theme);
+            const violations = (await new AxeBuilder({ page: p }).analyze()).violations;
+            assert.deepEqual(violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), [], `records ${theme}`);
+            assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `records ${theme} overflow`);
+          }
+          await tap(p.locator('[data-key="clearrecordssearch"]'));
+          assert.equal(await p.locator('.record-row').count(), 2);
+        }, { bypassCSP: true });
       });
     } finally { await browser.close(); }
   }

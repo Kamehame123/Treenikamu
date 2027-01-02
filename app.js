@@ -6,7 +6,7 @@ import { EXERCISES, CATEGORIES, EQUIPMENT, findExercises, normalizeSearch } from
 import { pickCheer, pickRecordCheer } from './cheers.js';
 import { createMonitor, hrSupported, emptyHr, addHrSample, summarizeHr } from './heartrate.js';
 import { buildStatistics, configureIndex, libraryTracking, localDateKey, shiftDays, sanitizeTracking, LOAD_TYPES } from './statistics.js';
-import { escapeHtml as esc, statisticsView, recordsView, trackingEditor, historySets } from './statistics-ui.js';
+import { escapeHtml as esc, statisticsView, recordsView, recordsResults, trackingEditor, historySets } from './statistics-ui.js';
 import { TIMER_MAX_INTERVALS, TIMER_MAX_REPEATS, TIMER_MAX_SEQUENCES, TIMER_PRESETS, TIMER_QUICK_DURATIONS, YGIG_PRESETS, YGIG_ROUND_PRESETS, ygigTimer, draftSummary, defaultTimerName, buildTimer, newInterval, draftFrom, phaseAt, runElapsed, sanitizeRun, intervalLabel, intervalSeconds, presetKind, presetSeconds, totalSeconds, formatClock, formatLength } from './timer.js';
 import { MAX_WODS, MAX_MOVEMENTS, WOD_FORMATS, FORMAT_LABELS, FORMAT_HELP, SCORE_LABELS, FORMAT_SCORES, DIVISIONS, parseScheme, wodPartLabel, wodTitle, resultFields, buildResult, resultLabel, isPersonalRecord, clockFace, startClock, pauseClock, resumeClock, settleClock, stopClock, addLap, undoLap } from './wod.js';
 import { BLOCK_KINDS, WOD_TEXT_FIELDS, editorMovement, newEditorWod, switchFormat, newBlock, normalizeFunctionalDraft, typeChoices, wodGuide, blockSection, wodEditor, paintWodEditor, templateGallery, gymProgramGallery, isTemplateGroup, isSex, sessionBlock, sessionWodCard, clockScreen, clockParts, clockStatus, isFunctionalRoutine, routineWodPills, routineLastResults, historyWork, historyWods, historyWodEditor } from './wod-ui.js';
@@ -116,17 +116,40 @@ try {
     if (draft.type === 'functional') normalizeFunctionalDraft(draft);
   }
 } catch { /* Session storage is optional; the workout still works. */ }
-// A running interval timer survives a reload (sessionStorage); saved sequences live in state.timers.
+// A running interval timer and an open timer editor draft survive reloads (sessionStorage); saved sequences live in state.timers.
 const TIMER_RUN_KEY = 'gym-tracker-timer-run-v1';
+const TIMER_DRAFT_KEY = 'gym-tracker-timer-draft-v1';
 let timerRun = null;
 try { timerRun = sanitizeRun(JSON.parse(sessionStorage.getItem(TIMER_RUN_KEY)), state.timers ?? []); } catch { /* A timer run is optional. */ }
+let timerDraft = null;
+try {
+  const saved = JSON.parse(sessionStorage.getItem(TIMER_DRAFT_KEY));
+  if (saved && typeof saved === 'object' && Array.isArray(saved.intervals) && saved.intervals.length) {
+    const str = (v, max = 60) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '').slice(0, max);
+    const intervals = saved.intervals.slice(0, TIMER_MAX_INTERVALS).filter((i) => i && typeof i === 'object').map((i) => ({
+      id: str(i.id, 80) || core.uid(),
+      label: str(i.label, 60),
+      min: str(i.min, 10),
+      sec: str(i.sec, 10),
+    }));
+    if (intervals.length) {
+      timerDraft = {
+        id: typeof saved.id === 'string' && saved.id ? saved.id.slice(0, 80) : null,
+        name: str(saved.name, 60),
+        repeats: str(saved.repeats, 10) || '1',
+        intervals,
+        initial: typeof saved.initial === 'string' ? saved.initial : '',
+      };
+    }
+  }
+} catch { /* Session storage is optional; the timer editor still works. */ }
 // A running WOD clock lives in the saved workout, so its screen comes back after a reload.
 // wodCue is the last cue played ("wodId|cue"); null means a restored clock, which stays silent until its next change.
 const runningClock = (s = state.session) => s?.wods?.find((w) => w.clock && !w.clock.endedAt) ?? null;
 let clockWodId = runningClock()?.id ?? null;
 let wodCue = null;
 let clockSettling = false;
-let view = draft ? 'edit' : timerRun ? 'timer' : clockWodId ? 'wod' : state.session ? 'workout' : 'home';
+let view = draft ? 'edit' : (timerRun || timerDraft) ? 'timer' : clockWodId ? 'wod' : state.session ? 'workout' : 'home';
 const HOME_PERIODS = ['week', 'month', 'year'];
 const HOME_PERIOD_KEY = 'gym-tracker-home-period';
 let homePeriod = 'week';
@@ -141,13 +164,14 @@ let editError = '';
 let settingsOpen = false;
 let backupOpen = false;
 const statisticsFilters = { range: '12w', from: localDateKey(shiftDays(Date.now(), -83)), to: localDateKey(Date.now()), routineId: '', exerciseKey: '', page: 0 };
-// Interval timer editor draft and cue state: in memory only. null cue = a restored run, which must not beep on reload.
+// Interval timer editor cue state: null cue = a restored run, which must not beep on reload.
 let timerTab = timerRun?.kind === 'ygig' ? 'ygig' : 'intervals';
 let ygigRepeats = timerRun?.kind === 'ygig' ? timerRun.repeats : 0;
-let timerDraft = null;
 let timerError = '';
 let timerCue = null;
 let audioContext = null;
+let historyQuery = '';
+let recordsQuery = '';
 const activeTimer = (run = timerRun) => !run ? null : run.kind === 'ygig' ? ygigTimer(run.seconds, run.repeats) : (state.timers ?? []).find((t) => t.id === run.id) ?? null;
 // mode 'draft' picks for the program editor; mode 'session' swaps or adds an exercise in the active workout only.
 let picker = { query: '', category: '', equipment: '', customOnly: false, limit: 40, target: null, adding: true, keepOpen: false, added: [], mode: 'draft' };
@@ -701,13 +725,57 @@ function coachingGuide() {
   return `<details class="coaching-guide card"><summary>Miten tavoitteita tarkistetaan?</summary><div class="small-copy"><p>Yhtä parasta toistoaluetta ei ole. ACSM:n vuoden 2026 katsauksessa raskaammat kuormat tukivat maksimivoimaa ja suurempi viikkovolyymi lihaskasvua. Harjoita suuria lihasryhmiä säännöllisesti, yleensä vähintään kahdesti viikossa. Noin 10 sarjaa lihasryhmää kohti viikossa on hyödyllinen lihaskasvun suunnittelun vertailukohta, ei kaikille pakollinen vähimmäismäärä. Sovellus laskee toistoalueen, kuorman noston tai kevennyksen, sarjamäärän ja lepoajan automaattisesti liikkeen ja toteutuneen suorituksen perusteella.</p><p>Liikkeen tyyppi ja nykyinen tavoite ohjaavat automaattista aluetta: esimerkiksi 3–6 toistoa voimapainotteiseen työhön, 6–12 yhdistettyyn voima-/massaharjoitteluun, 10–20 eristäviin liikkeisiin tai 15–30 pitkille sarjoille. Painoaskeleen oletus on 1 kg. Omat tallennetut painoaskeleet säilyvät. Automaattinen korotus voi pienentyä kuorman ja toistoalueen mukaan tai kasvaa kahteen oletusaskeleeseen selvän suoritusylityksen jälkeen, mutta se ei ylitä 10 % kuormasta.</p><p>Ylimääräiset toistot ja lisäsarjat huomioidaan tieteellisesti seuraavassa harjoituksessa: jos teet tavoitetta enemmän toistoja tai lisäsarjoja hyvällä varalla, seuraava toisto- tai sarjatavoite nousee suoraan osoitetun suorituskyvyn mukaan (enintään 5 työsarjaa liikettä kohti roskavolyymin estämiseksi). Jos ylität toistoalueen ylärajan lisätoistoilla tai lisäsarjalla, kuormaa nostetaan heti seuraavaan harjoitukseen ja toistot sovitetaan uuteen painoon.</p><p>Jyrkkä toistojen putoaminen tai kaksi selvää alisuoriutumista keventää seuraavaa harjoituskertaa automaattisesti. Jos palautuminen on heikkoa jo ennen treeniä, avaa ohjelma ja aloita se Kevennetty-painikkeella: treeni kevennetään heti ja ohjelma säilyy ennallaan, eikä kevennetyn treenin tulos muuta tavoitteita. Super-painike lisää jokaiseen liikkeeseen yhden sarjan vain sille treenille. Palautuneena onnistunut kevennys palauttaa aiemmat tavoitteet. Kipua ei käsitellä tavallisena väsymyksenä: lopeta kipua aiheuttava liike ja selvitä oire tarvittaessa ammattilaisen kanssa.</p><p>Lepoajastin valitsee lepoajan automaattisesti liikkeen ja sarjan kuormittavuuden mukaan: raskaissa moninivelliikkeissä 2–3 minuuttia (120–180 s), eristävissä liikkeissä 75–120 s ja keskivartalo- tai liikkuvuusliikkeissä 45–60 s. Uni, riittävä ravinto ja jatkuvuus tukevat kehitystä.</p><p>Tutkimuspohja:</p><ul class="sources"><li><a href="https://acsm.org/resistance-training-guidelines-update-2026/" target="_blank" rel="noopener noreferrer">ACSM 2026</a></li><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10579494/" target="_blank" rel="noopener noreferrer">Voima- ja hypertrofiaharjoittelun meta-analyysi 2023</a></li><li><a href="https://doi.org/10.47206/ijsc.v1i1.81" target="_blank" rel="noopener noreferrer">IUSCA 2021</a></li><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10511399/" target="_blank" rel="noopener noreferrer">Kevennyksen asiantuntijakonsensus</a></li></ul></div></details>`;
 }
 
-function historyView() {
-  const history = state.history.slice(0, historyLimit).map(historyItem).join('');
-  const remaining = state.history.length - historyLimit;
+function filterHistory(entries, query) {
+  const terms = normalizeSearch(query).split(' ').filter(Boolean);
+  if (!terms.length) return entries;
+  return entries.filter((h) => {
+    const hay = normalizeSearch([h.name, ...(h.exercises ?? []).map((e) => e.name), ...(h.wods ?? []).map((w) => w.name)].join(' '));
+    return terms.every((term) => hay.includes(term));
+  });
+}
+
+function historyListMarkup() {
+  const query = historyQuery.trim();
+  const filtered = filterHistory(state.history, query);
+  const visible = query ? filtered : filtered.slice(0, historyLimit);
+  const items = visible.map(historyItem).join('');
+  const remaining = query ? 0 : filtered.length - historyLimit;
   const more = remaining > 0 ? `<button class="btn secondary" data-action="morehistory" data-key="morehistory">Näytä lisää (${remaining} vanhempaa)</button>` : '';
+  const empty = query
+    ? '<div class="empty-state"><h3>Hakutuloksia ei löytynyt</h3><p>Kokeile toista hakusanaa tai tyhjennä haku.</p></div>'
+    : `<div class="empty-state">${icon('clock')}<h3>Kehitys alkaa tästä</h3><p>Tallenna ensimmäinen harjoituksesi. Jokainen tehty sarja merkitsee.</p></div>`;
+  return { count: filtered.length, markup: items ? `<ul class="list history-list">${items}</ul>${more}` : empty };
+}
+
+function updateHistoryResults() {
+  const wrap = document.getElementById('history-results');
+  if (!wrap) return;
+  const { count, markup } = historyListMarkup();
+  wrap.innerHTML = markup;
+  const active = historyQuery.trim().length > 0;
+  const status = document.getElementById('history-search-status');
+  if (status) { status.hidden = !active; status.textContent = active ? `${count} hakutulosta` : ''; }
+  document.querySelector('[data-key="clearhistorysearch"]')?.toggleAttribute('hidden', !active);
+}
+
+function updateRecordsResults() {
+  const wrap = document.getElementById('records-results');
+  if (!wrap) return;
+  const { count, markup } = recordsResults(state, recordsQuery);
+  wrap.innerHTML = markup;
+  const active = recordsQuery.trim().length > 0;
+  const status = document.getElementById('records-search-status');
+  if (status) { status.hidden = !active; status.textContent = active ? `${count} hakutulosta` : ''; }
+  document.querySelector('[data-key="clearrecordssearch"]')?.toggleAttribute('hidden', !active);
+}
+
+function historyView() {
+  const { count, markup } = historyListMarkup();
+  const active = historyQuery.trim().length > 0;
   const undoDelete = lastDeleted ? `<div class="notice" role="status">Harjoitus "${esc(lastDeleted.entry.name)}" poistettiin. <button class="btn small" data-action="undodelete" data-key="undodelete">Peru poisto</button></div>` : '';
   const historyError = historyMessage ? `<div class="banner" role="alert"><div>${esc(historyMessage)}</div></div>` : '';
-  return `<div class="stat-heading"><h1 tabindex="-1">Historia</h1><p class="muted">Viimeisimmät harjoitukset. Voit korjata tai poistaa tuloksia.</p><div class="history-links"><button class="btn secondary" data-action="statistics" data-key="statistics-top">Tilastot</button></div></div>${undoDelete}${historyError}${history ? `<ul class="list history-list">${history}</ul>${more}` : `<div class="empty-state">${icon('clock')}<h3>Kehitys alkaa tästä</h3><p>Tallenna ensimmäinen harjoituksesi. Jokainen tehty sarja merkitsee.</p></div>`}`;
+  const search = state.history.length ? `<div role="search" aria-label="Historian haku" class="card search-card"><label class="field">Hae historiasta<input type="search" id="history-search" data-key="history-search" maxlength="120" value="${esc(historyQuery)}" placeholder="Esim. ohjelman nimi, liike tai WOD" aria-controls="history-results" autocomplete="off"></label><p class="small-copy muted" id="history-search-status" role="status"${active ? '' : ' hidden'}>${active ? `${count} hakutulosta` : ''}</p><button type="button" class="btn secondary" data-action="clearhistorysearch" data-key="clearhistorysearch"${active ? '' : ' hidden'}>Tyhjennä haku</button></div>` : '';
+  return `<div class="stat-heading"><h1 tabindex="-1">Historia</h1><p class="muted">Viimeisimmät harjoitukset. Voit korjata tai poistaa tuloksia.</p><div class="history-links"><button class="btn secondary" data-action="statistics" data-key="statistics-top">Tilastot</button></div></div>${undoDelete}${historyError}${search}<div id="history-results" class="search-results">${markup}</div>`;
 }
 
 function timerChrome(back, body) {
@@ -806,7 +874,7 @@ function timerRunView(timer) {
   const body = done
     ? `<section class="card timer-card" aria-label="Ajastin valmis"><span class="eyebrow accent">${icon('check')} Valmis</span><p class="timer-label">${timer.repeats} ${timer.repeats === 1 ? 'kierros' : 'kierrosta'} tehty</p><p class="muted">${esc(timer.name)} · yhteensä ${formatLength(totalSeconds(timer))}</p></section>
       <div class="timer-controls"><button class="btn" data-action="timerstop" data-key="timer-close">Sulje</button>${again}</div>`
-    : `<section class="card timer-card" aria-label="Ajastin käynnissä" data-paused="${!!timerRun.pausedAt}"${isYgig ? ` data-turn="${snap.phase.index + 1}"` : ''}><span class="timer-round" id="trun-round">${snap.round}</span><strong class="timer-clock${snap.time.length > 5 ? ' long' : ''}" id="trun-time">${snap.time}</strong><progress class="timer-progress" id="trun-progress" max="100" value="${snap.progressPct}" aria-hidden="true"></progress><p class="timer-label"><span id="trun-label">${esc(snap.label)}</span> <span class="timer-step" id="trun-step">${snap.step}</span></p><p class="timer-next muted" id="trun-next" ${snap.next ? '' : 'hidden'}>${esc(snap.next)}</p></section>
+    : `<section class="card timer-card" aria-label="Ajastin käynnissä" data-paused="${!!timerRun.pausedAt}"${isYgig ? ` data-turn="${snap.phase.index + 1}"` : ''}><span class="badge timer-paused-badge" id="trun-paused"${timerRun.pausedAt ? '' : ' hidden'}>TAUOLLA</span><span class="timer-round" id="trun-round">${snap.round}</span><strong class="timer-clock${snap.time.length > 5 ? ' long' : ''}" id="trun-time">${snap.time}</strong><progress class="timer-progress" id="trun-progress" max="100" value="${snap.progressPct}" aria-hidden="true"></progress><p class="timer-label"><span id="trun-label">${esc(snap.label)}</span> <span class="timer-step" id="trun-step">${snap.step}</span></p><p class="timer-next muted" id="trun-next" ${snap.next ? '' : 'hidden'}>${esc(snap.next)}</p></section>
       <div class="timer-controls timer-run-controls"><button class="btn" data-action="timerstop" data-key="timer-stop">${icon('stop')}Lopeta</button>${timerRun.pausedAt ? `<button class="btn primary" data-action="timerresume" data-key="timer-pause">${icon('play')}Jatka</button>` : `<button class="btn primary" data-action="timerpause" data-key="timer-pause">${icon('pause')}Tauko</button>`}<button class="btn" data-action="timerskip" data-key="timer-skip">${icon('arrow')}${isYgig ? 'Vaihto' : 'Ohita'}</button></div>`;
   return timerChrome('', `<div class="stat-heading"><h1 tabindex="-1">${esc(timer.name)}</h1></div>${body}`);
 }
@@ -831,6 +899,13 @@ function rememberTimerRun() {
       sessionStorage.setItem(TIMER_RUN_KEY, JSON.stringify(payload));
     } else sessionStorage.removeItem(TIMER_RUN_KEY);
   } catch { /* The run still works until the tab closes. */ }
+}
+
+function rememberTimerDraft() {
+  try {
+    if (timerDraft) sessionStorage.setItem(TIMER_DRAFT_KEY, JSON.stringify(timerDraft));
+    else sessionStorage.removeItem(TIMER_DRAFT_KEY);
+  } catch { /* The editor still works until the tab closes. */ }
 }
 
 // Browsers only allow sound after a tap, so the audio context is created from the start/resume tap.
@@ -1467,7 +1542,7 @@ function render() {
   const changed = renderedView !== view;
   $app.className = `view-${view}`;
   $app.toggleAttribute('data-entering', changed);
-  $app.innerHTML = view === 'history' ? `${brand()}${warn()}<button class="btn ghost back" data-action="home" data-key="history-back">${icon('back')} Harjoituksiin</button><div class="statistics-content">${historyView()}</div>` : view === 'records' ? `${brand()}${warn()}<button class="btn ghost back" data-action="home" data-key="records-back">${icon('back')} Harjoituksiin</button><div class="statistics-content">${recordsView(state)}</div>` : view === 'statistics' ? `${brand()}${warn()}<button class="btn ghost back" data-action="showhistory" data-key="statistics-back">${icon('back')} Historiaan</button><div class="statistics-content">${statisticsView(state, statisticsFilters)}</div>` : view === 'timer' ? timerView() : view === 'workout' ? workoutView() : view === 'wod' ? wodClockView() : view === 'library' ? libraryView() : view === 'edit' && draft ? editView() : view === 'newtype' ? newTypeView() : view === 'gallery' ? galleryView() : view === 'gymgallery' ? gymGalleryView() : homeView();
+  $app.innerHTML = view === 'history' ? `${brand()}${warn()}<button class="btn ghost back" data-action="home" data-key="history-back">${icon('back')} Harjoituksiin</button><div class="statistics-content">${historyView()}</div>` : view === 'records' ? `${brand()}${warn()}<button class="btn ghost back" data-action="home" data-key="records-back">${icon('back')} Harjoituksiin</button><div class="statistics-content">${recordsView(state, recordsQuery)}</div>` : view === 'statistics' ? `${brand()}${warn()}<button class="btn ghost back" data-action="showhistory" data-key="statistics-back">${icon('back')} Historiaan</button><div class="statistics-content">${statisticsView(state, statisticsFilters)}</div>` : view === 'timer' ? timerView() : view === 'workout' ? workoutView() : view === 'wod' ? wodClockView() : view === 'library' ? libraryView() : view === 'edit' && draft ? editView() : view === 'newtype' ? newTypeView() : view === 'gallery' ? galleryView() : view === 'gymgallery' ? gymGalleryView() : homeView();
   const target = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`);
   if (!changed && target) {
     target.focus({ preventScroll: true });
@@ -1569,7 +1644,7 @@ function tick() {
     const rleft = document.getElementById('rleft');
     const text = core.formatDuration(left + 999);
     if (rleft && rleft.textContent !== text) rleft.textContent = text;
-  } else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
+  } else if (lastRestBeep !== state.restEnd) { lastRestBeep = state.restEnd; navigator.vibrate?.([200, 100, 200]); beep(2, { hz: 880, length: 0.16 }); announce('Lepoaika päättyi. Lepää tarvittaessa lisää.'); }
 }
 let tickerId = 0;
 const hasActiveClock = (s = state.session) => !!s?.wods?.some((w) => w.clock && !w.clock.endedAt && w.clock.pausedAt === null);
@@ -1774,6 +1849,7 @@ function addPresetInterval(kind) {
   if (!timerDraft || timerDraft.intervals.length >= TIMER_MAX_INTERVALS) return;
   const { label } = TIMER_PRESETS[kind], seconds = presetSeconds(state.timerDefaults, kind);
   timerDraft.intervals.push(newInterval(label, seconds));
+  rememberTimerDraft();
   render();
   document.querySelector(`[data-key="timer-${kind}"]`)?.scrollIntoView({ block: 'nearest' });
   announce(`${label}-intervalli lisätty, ${formatLength(seconds)}.`);
@@ -1790,7 +1866,21 @@ const actions = {
   autobackupfolder() { return chooseAutoFolder(); },
   statistics() { readLatest(); view = 'statistics'; render(); },
   showhistory() { readLatest(); view = 'history'; render(); },
-  timer() { readLatest(); if (!timerRun) timerTab = 'intervals'; timerDraft = null; timerError = ''; view = 'timer'; render(); },
+  clearhistorysearch() {
+    historyQuery = '';
+    const input = document.getElementById('history-search');
+    if (input) { input.value = ''; input.focus({ preventScroll: true }); }
+    updateHistoryResults();
+    announce('Haku tyhjennetty.');
+  },
+  clearrecordssearch() {
+    recordsQuery = '';
+    const input = document.getElementById('records-search');
+    if (input) { input.value = ''; input.focus({ preventScroll: true }); }
+    updateRecordsResults();
+    announce('Haku tyhjennetty.');
+  },
+  timer() { readLatest(); if (!timerRun) timerTab = 'intervals'; timerDraft = null; rememberTimerDraft(); timerError = ''; view = 'timer'; render(); },
   timertab(t) {
     const next = t.dataset.tab;
     if (next !== 'intervals' && next !== 'ygig') return;
@@ -1815,6 +1905,7 @@ const actions = {
     const cur = Number(String(timerDraft.repeats).trim() || NaN);
     const base = Number.isInteger(cur) ? cur : 1;
     timerDraft.repeats = String(Math.min(TIMER_MAX_REPEATS, Math.max(1, base + Number(t.dataset.delta))));
+    rememberTimerDraft();
     render();
   },
   timerquickdur(t) {
@@ -1824,6 +1915,7 @@ const actions = {
     if (!item || !Number.isInteger(sec) || sec < 1) return;
     item.min = String(Math.floor(sec / 60) || '');
     item.sec = String(sec % 60 || '');
+    rememberTimerDraft();
     render();
     announce(`Intervalli ${n + 1}: ${formatLength(sec)}.`);
   },
@@ -1832,6 +1924,7 @@ const actions = {
     const n = +t.dataset.i;
     if (n <= 0 || n >= timerDraft.intervals.length) return;
     [timerDraft.intervals[n - 1], timerDraft.intervals[n]] = [timerDraft.intervals[n], timerDraft.intervals[n - 1]];
+    rememberTimerDraft();
     render();
     const pressed = document.querySelector(`[data-key="tup-${n - 1}"]`);
     (pressed && !pressed.disabled ? pressed : document.querySelector(`[data-key="tdown-${n - 1}"]`))?.focus({ preventScroll: true });
@@ -1842,6 +1935,7 @@ const actions = {
     const n = +t.dataset.i;
     if (n < 0 || n >= timerDraft.intervals.length - 1) return;
     [timerDraft.intervals[n], timerDraft.intervals[n + 1]] = [timerDraft.intervals[n + 1], timerDraft.intervals[n]];
+    rememberTimerDraft();
     render();
     const pressed = document.querySelector(`[data-key="tdown-${n + 1}"]`);
     (pressed && !pressed.disabled ? pressed : document.querySelector(`[data-key="tup-${n + 1}"]`))?.focus({ preventScroll: true });
@@ -1854,6 +1948,7 @@ const actions = {
     const copy = newInterval(src.label, 0);
     copy.min = src.min; copy.sec = src.sec;
     timerDraft.intervals.splice(n + 1, 0, copy);
+    rememberTimerDraft();
     render();
     document.querySelector(`[data-key="tl-${n + 1}"]`)?.focus({ preventScroll: true });
     announce(`Intervalli ${n + 1} monistettu.`);
@@ -1875,6 +1970,7 @@ const actions = {
     timerDraft = { id: null, name: '', repeats: '1', intervals: [newInterval()] };
     timerDraft.initial = timerDraftSnapshot(timerDraft);
     timerError = '';
+    rememberTimerDraft();
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   timeredit(t) {
@@ -1884,11 +1980,12 @@ const actions = {
     timerDraft = draftFrom(timer);
     timerDraft.initial = timerDraftSnapshot(timerDraft);
     timerError = '';
+    rememberTimerDraft();
     render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   timeraddint() {
     if (!timerDraft || timerDraft.intervals.length >= TIMER_MAX_INTERVALS) return;
-    timerDraft.intervals.push(newInterval()); render();
+    timerDraft.intervals.push(newInterval()); rememberTimerDraft(); render();
     document.querySelector(`[data-key="tl-${timerDraft.intervals.length - 1}"]`)?.focus();
   },
   timeraddwork() { addPresetInterval('work'); },
@@ -1910,13 +2007,13 @@ const actions = {
   },
   timerdelint(t) {
     if (!timerDraft || timerDraft.intervals.length < 2) return;
-    timerDraft.intervals.splice(+t.dataset.i, 1); render();
+    timerDraft.intervals.splice(+t.dataset.i, 1); rememberTimerDraft(); render();
     document.querySelector('[data-key="timer-add"]')?.focus({ preventScroll: true });
     announce('Intervalli poistettu.');
   },
   async timercancel() {
     if (timerDraft && timerDraftSnapshot(timerDraft) !== timerDraft.initial && !await askConfirm('Hylätäänkö ajastinsarjan tallentamattomat muutokset?', 'Hylkää')) return;
-    timerDraft = null; timerError = ''; render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
+    timerDraft = null; rememberTimerDraft(); timerError = ''; render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
   },
   async timersave() {
     if (!timerDraft) return;
@@ -1933,7 +2030,7 @@ const actions = {
       next.timers = list; saved = result.timer;
     }, { critical: true });
     if (ok && saved) {
-      timerDraft = null; render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
+      timerDraft = null; rememberTimerDraft(); render(); window.scrollTo(0, 0); document.querySelector('h1')?.focus({ preventScroll: true });
       announce(`Sarja ${saved.name} tallennettu.`);
     } else {
       timerError ||= 'Sarjaa ei voitu tallentaa. Tarkista tallennuksen tila ja yritä uudelleen.';
@@ -2100,6 +2197,7 @@ const actions = {
   fixsaved() {
     const id = savedId;
     clearSavedCard();
+    historyQuery = '';
     historyEditing = id; historyMessage = ''; view = 'history';
     render(); document.querySelector(`[data-hist="${CSS.escape(historyEditing)}"]`)?.scrollIntoView({ block: 'center' });
     document.querySelector(`[data-key="hedit-${CSS.escape(historyEditing)}"]`)?.focus({ preventScroll: true });
@@ -2135,7 +2233,7 @@ const actions = {
   async home() {
     if (timerRun && !timerRun.done && !await askConfirm('Pysäytetäänkö ajastin?', 'Pysäytä')) return;
     if (timerDraft && timerDraftSnapshot(timerDraft) !== timerDraft.initial && !await askConfirm('Hylätäänkö ajastinsarjan tallentamattomat muutokset?', 'Hylkää')) return;
-    timerRun = null; timerDraft = null; timerError = ''; rememberTimerRun();
+    timerRun = null; timerDraft = null; timerError = ''; rememberTimerRun(); rememberTimerDraft();
     if (draft && draftSnapshot(draft) !== draft.initial && !await askConfirm('Hylätäänkö harjoituksen tallentamattomat muutokset?', 'Hylkää')) return;
     clearDraft(); view = 'home'; render();
   },
@@ -2164,6 +2262,7 @@ const actions = {
         navigator.vibrate?.(15);
         const p = core.progress(next.session);
         next.restEnd = next.settings.autoRest && p.done < p.total ? Date.now() + restSeconds * 1000 : null;
+        if (next.restEnd) prepareAudio();
         const following = core.currentExercise(next.session);
         if (ei === current && following > current) advance = { sessionId: next.session.id, index: following };
         else if (p.done === p.total) advance = { sessionId: next.session.id, index: -1 };
@@ -2235,7 +2334,7 @@ const actions = {
     }, sessionOptions());
   },
   async skiprest() { await mutate((next) => { next.restEnd = null; }, sessionOptions()); },
-  async plus() { await mutate((next) => { next.restEnd = Math.max(next.restEnd || 0, Date.now()) + 30000; }, sessionOptions()); },
+  async plus() { prepareAudio(); await mutate((next) => { next.restEnd = Math.max(next.restEnd || 0, Date.now()) + 30000; }, sessionOptions()); },
   async finish() {
     let revisionResult, routineId, newId = null;
     readLatest();
@@ -2920,8 +3019,11 @@ document.addEventListener('input', (e) => {
     }
     const summary = document.getElementById('timer-draft-summary');
     if (summary) summary.textContent = draftSummary(timerDraft);
+    rememberTimerDraft();
     return;
   }
+  if (t.id === 'history-search') { historyQuery = t.value; updateHistoryResults(); return; }
+  if (t.id === 'records-search') { recordsQuery = t.value; updateRecordsResults(); return; }
   if (t.dataset.tracking && draft && t.type !== 'radio') {
     const exercise = draft.exercises[+t.dataset.i];
     exercise.tracking = sanitizeTracking({ ...exercise.tracking, [t.dataset.tracking]: t.value });

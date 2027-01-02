@@ -438,6 +438,37 @@ try {
           await tapConfirm(button(page, 'Lopeta'));
           assert.match(await text(page, 'ygig-rounds-status'), /2 kierrosta/);
         });
+
+        await run('timer editor draft survives reload and paused timer shows TAUOLLA badge with axe pass', async (page) => {
+          await page.setViewportSize({ width: 320, height: 640 });
+          await openTimer(page);
+          await tap(page.locator('[data-key="timernew"]'));
+          await page.locator('[data-key="tf-name"]').fill('Keskeneräinen');
+          await page.locator('[data-key="tf-repeats"]').fill('4');
+          await page.locator('[data-key="tl-0"]').fill('Soutu');
+          await tap(page.locator('[data-key="tq-0-45"]'));
+          await page.reload();
+          // Draft restores straight into the timer editor.
+          assert.equal(await page.locator('[data-key="tf-name"]').inputValue(), 'Keskeneräinen');
+          assert.equal(await page.locator('[data-key="tf-repeats"]').inputValue(), '4');
+          assert.equal(await page.locator('[data-key="tl-0"]').inputValue(), 'Soutu');
+          assert.equal(await page.locator('[data-key="ts-0"]').inputValue(), '45');
+          await tap(page.locator('[data-key="timer-save"]'));
+          await tap(button(page, 'Käynnistä: Keskeneräinen'));
+          assert.equal(await page.locator('#trun-paused').isVisible(), false);
+          await tap(button(page, 'Tauko'));
+          assert.equal(await page.locator('#trun-paused').isVisible(), true);
+          assert.equal(await text(page, 'trun-paused'), 'TAUOLLA');
+          for (const theme of ['dark', 'aurora']) {
+            await page.evaluate((t) => window.TrackerAppearance?.set(t), theme);
+            const result = await new AxeBuilder({ page }).analyze();
+            assert.deepEqual(result.violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target) })), [], `paused ${theme}`);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `paused ${theme} overflow`);
+          }
+          await tap(button(page, 'Jatka'));
+          assert.equal(await page.locator('#trun-paused').isVisible(), false);
+          await tapConfirm(button(page, 'Lopeta'));
+        });
       });
     } finally { await browser.close(); }
   }

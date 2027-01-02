@@ -1,5 +1,5 @@
 ﻿// Bump VERSION on every release. All files are cached together so app.js and core.js can never be mixed across versions.
-const VERSION = '99';
+const VERSION = '100';
 const CACHE = `gym-tracker-v${VERSION}`;
 let cachePromise;
 const openCache = () => (cachePromise ??= caches.open(CACHE));

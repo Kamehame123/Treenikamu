@@ -629,3 +629,22 @@ test('numeric zero actualWeight never falls back to planned load in records or s
   assert.equal(data.totals.volumeSets, 1);
   assert.equal(data.exercises[0].bestLoad, 0);
 });
+
+test('recordsView filters lift and WOD records case- and accent-insensitively', () => {
+  const h = workout('rec-search', NOW);
+  const w = functionalWorkout('wod-search', NOW - DAY, { strength: false });
+  const all = recordsView({ history: [h, w] });
+  assert.match(all, /id="records-search"/);
+  assert.match(all, /<span class="record-name">Penkkipunnerrus<\/span>/);
+  assert.match(all, /<span class="record-name">Kulmasoutu tangolla<\/span>/);
+  assert.match(all, /<span class="record-name">Fran<\/span>/);
+  const filtered = recordsView({ history: [h, w] }, 'kulmasoutu');
+  assert.match(filtered, /<span class="record-name">Kulmasoutu tangolla<\/span>/);
+  assert.doesNotMatch(filtered, /<span class="record-name">Penkkipunnerrus<\/span>/);
+  assert.doesNotMatch(filtered, /<span class="record-name">Fran<\/span>/);
+  const wodOnly = recordsView({ history: [h, w] }, 'FRAN');
+  assert.match(wodOnly, /<span class="record-name">Fran<\/span>/);
+  assert.doesNotMatch(wodOnly, /<span class="record-name">Kulmasoutu tangolla<\/span>/);
+  const emptyMatch = recordsView({ history: [h, w] }, 'olematon-liike');
+  assert.match(emptyMatch, /Hakutuloksia ei löytynyt/);
+});

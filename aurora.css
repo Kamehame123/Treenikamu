@@ -144,8 +144,12 @@ html[data-theme="aurora"] #app[data-entering] :is(.stats > :nth-child(3), .routi
 html[data-theme="aurora"] .set.just-logged.done .set-complete .icon { animation: aurora-check .28s ease-out; }
 html[data-theme="aurora"] .set, html[data-theme="aurora"] .btn, html[data-theme="aurora"] .step-btn, html[data-theme="aurora"] .appearance-option { transition: transform .12s, background-color .18s, border-color .18s, box-shadow .18s; }
 
+html[data-theme="aurora"] .timer-card[data-turn="2"] { background: radial-gradient(circle at 50% 0%, #dcf4ea, #ffffff 70%); }
 html[data-theme="aurora"] .timer-card[data-turn="2"] .timer-round { color: var(--success); }
-html[data-theme="aurora"] .timer-tab[aria-selected="true"] { background: var(--accent-soft); }
+html[data-theme="aurora"] .timer-card[data-turn="2"] .timer-progress { accent-color: var(--success); }
+html[data-theme="aurora"] .timer-card[data-turn="2"] .timer-progress::-webkit-progress-value { background: var(--success); }
+html[data-theme="aurora"] .timer-card[data-turn="2"] .timer-progress::-moz-progress-bar { background: var(--success); }
+html[data-theme="aurora"] .timer-tab[aria-selected="true"] { background: #ffffff; box-shadow: 0 2px 8px #4b2fb318; }
 
 @media (prefers-reduced-motion: reduce) {
 	html[data-theme="aurora"] *, html[data-theme="aurora"] *::before, html[data-theme="aurora"] *::after { animation: none !important; transition: none !important; }
